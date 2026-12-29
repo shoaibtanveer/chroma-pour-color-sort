@@ -1,0 +1,84 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { PersistedState } from '../engine/types';
+
+const STORAGE_KEY = '@chroma_pour_state_v1';
+
+export const DEFAULT_PERSISTED_STATE: PersistedState = {
+  currentLevel: 1,
+  highestUnlocked: 1,
+  levelStars: {},
+  coins: 120,
+  streak: 0,
+  lastCompletedDate: null,
+  totalLevelsWon: 0,
+  adsRemoved: false,
+  selectedTheme: 'midnight',
+  unlockedThemes: ['midnight'],
+  soundEnabled: true,
+  hapticsEnabled: true,
+  colorblindMode: false,
+};
+
+export function getTodayKey(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getYesterdayKey(date = new Date()): string {
+  const copy = new Date(date);
+  copy.setDate(copy.getDate() - 1);
+  return getTodayKey(copy);
+}
+
+export function computeUpdatedStreak(
+  currentStreak: number,
+  lastCompletedDate: string | null,
+  now = new Date()
+): { streak: number; isFirstWinToday: boolean; today: string } {
+  const today = getTodayKey(now);
+  if (lastCompletedDate === today) {
+    return { streak: Math.max(1, currentStreak), isFirstWinToday: false, today };
+  }
+  const yesterday = getYesterdayKey(now);
+  if (lastCompletedDate === yesterday) {
+    return { streak: currentStreak + 1, isFirstWinToday: true, today };
+  }
+  return { streak: 1, isFirstWinToday: true, today };
+}
+
+export async function loadPersistedState(): Promise<PersistedState> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_PERSISTED_STATE;
+    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    return {
+      ...DEFAULT_PERSISTED_STATE,
+      ...parsed,
+      unlockedThemes:
+        Array.isArray(parsed.unlockedThemes) && parsed.unlockedThemes.length > 0
+          ? Array.from(new Set(['midnight', ...parsed.unlockedThemes]))
+          : DEFAULT_PERSISTED_STATE.unlockedThemes,
+      levelStars: parsed.levelStars && typeof parsed.levelStars === 'object' ? parsed.levelStars : {},
+    };
+  } catch {
+    return DEFAULT_PERSISTED_STATE;
+  }
+}
+
+export async function savePersistedState(state: PersistedState): Promise<void> {
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage write errors gracefully
+  }
+}
+
+export async function clearPersistedState(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage clear errors gracefully
+  }
+}

@@ -1,0 +1,245 @@
+import { COLOR_ORDER } from '../constants/colors';
+import { findSolutionPath } from './hintSolver';
+import {
+  cloneTubes,
+  getTopColor,
+  getTopRunLength,
+  isSolved,
+  isTubeComplete,
+  TUBE_CAPACITY,
+} from './puzzleEngine';
+import type { ColorId, LevelConfig, Tube } from './types';
+
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state += 0x6d2b79f5;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffleArray<T>(items: T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function getLevelParams(level: number): {
+  colorCount: number;
+  emptyTubes: number;
+  scrambleSteps: number;
+  difficulty: LevelConfig['difficulty'];
+} {
+  if (level <= 2) {
+    return { colorCount: 2, emptyTubes: 1, scrambleSteps: 6, difficulty: 'easy' };
+  }
+  if (level <= 4) {
+    return { colorCount: 3, emptyTubes: 2, scrambleSteps: 14, difficulty: 'easy' };
+  }
+  if (level <= 7) {
+    return { colorCount: 4, emptyTubes: 2, scrambleSteps: 22, difficulty: 'easy' };
+  }
+  if (level <= 11) {
+    return { colorCount: 5, emptyTubes: 2, scrambleSteps: 30, difficulty: 'medium' };
+  }
+  if (level <= 16) {
+    return { colorCount: 6, emptyTubes: 2, scrambleSteps: 38, difficulty: 'medium' };
+  }
+  if (level <= 24) {
+    return { colorCount: 7, emptyTubes: 2, scrambleSteps: 46, difficulty: 'hard' };
+  }
+  if (level <= 35) {
+    return { colorCount: 8, emptyTubes: 2, scrambleSteps: 54, difficulty: 'hard' };
+  }
+  const colorCount = Math.min(10, 8 + Math.floor((level - 36) / 15));
+  return {
+    colorCount,
+    emptyTubes: 2,
+    scrambleSteps: 60 + Math.min(30, level - 35),
+    difficulty: 'expert',
+  };
+}
+
+/**
+ * Generates a guaranteed-solvable board using mathematically reversible pours.
+ *
+ * If we move `k` units of color `C` from tube `Y` -> tube `X` such that:
+ *   - After removing `k`, `Y` is either empty OR still exposes color `C` on top
+ *   - `X` has room for `k` units
+ * Then the forward pour `X -> Y` is ALWAYS legal and reverses it.
+ */
+function scrambleByReversePours(
+  colorIds: ColorId[],
+  emptyTubes: number,
+  steps: number,
+  rng: () => number
+): Tube[] {
+  const tubes: Tube[] = colorIds.map((c) => Array(TUBE_CAPACITY).fill(c));
+  for (let i = 0; i < emptyTubes; i++) {
+    tubes.push([]);
+  }
+
+  let lastFrom = -1;
+  let lastTo = -1;
+
+  for (let step = 0; step < steps * 2; step++) {
+    const candidates: Array<{ from: number; to: number; k: number; weight: number }> = [];
+
+    for (let from = 0; from < tubes.length; from++) {
+      const source = tubes[from];
+      if (source.length === 0) continue;
+
+      const topColor = getTopColor(source)!;
+      const runLen = getTopRunLength(source);
+
+      for (let to = 0; to < tubes.length; to++) {
+        if (from === to) continue;
+        // Avoid immediately undoing the previous reverse move
+        if (from === lastTo && to === lastFrom) continue;
+
+        const target = tubes[to];
+        const freeSpace = TUBE_CAPACITY - target.length;
+        if (freeSpace <= 0) continue;
+
+        const maxK = Math.min(runLen, freeSpace);
+        for (let k = 1; k <= maxK; k++) {
+          const leavesSameOrEmpty = k === source.length || k < runLen;
+          if (!leavesSameOrEmpty) continue;
+
+          // Strongly prefer spreading color onto different colors to create rich mixes
+          const targetTop = getTopColor(target);
+          if (targetTop === topColor) continue;
+
+          let weight = 1;
+          if (target.length > 0 && targetTop !== topColor) weight += 4;
+          if (k === 1 || k === 2) weight += 2;
+          if (isTubeComplete(source)) weight += 3;
+
+          candidates.push({ from, to, k, weight });
+        }
+      }
+    }
+
+    if (candidates.length === 0) break;
+
+    const totalWeight = candidates.reduce((sum, c) => sum + c.weight, 0);
+    let pick = rng() * totalWeight;
+    let chosen = candidates[candidates.length - 1];
+    for (const c of candidates) {
+      pick -= c.weight;
+      if (pick <= 0) {
+        chosen = c;
+        break;
+      }
+    }
+
+    const color = tubes[chosen.from][tubes[chosen.from].length - 1];
+    for (let i = 0; i < chosen.k; i++) {
+      tubes[chosen.from].pop();
+      tubes[chosen.to].push(color);
+    }
+
+    lastFrom = chosen.from;
+    lastTo = chosen.to;
+
+    // Stop once we've done enough steps AND no full completed tube remains
+    const completedRemaining = tubes.filter(isTubeComplete).length;
+    if (step >= steps && completedRemaining === 0) {
+      break;
+    }
+  }
+
+  // Ensure empty tubes sit nicely at the end after shuffling non-empty tubes
+  const filled = shuffleArray(
+    tubes.filter((t) => t.length > 0),
+    rng
+  );
+  const empties = tubes.filter((t) => t.length === 0);
+  // If reverse pours left partial tubes everywhere (all tubes filled), compact a pair back cleanly?
+  // Wait: filled count <= colorCount + emptyTubes always, and emptyTubes >= 1 always.
+  // If somehow fewer than emptyTubes are empty, we still have a valid solvable board with the exact same total slots!
+  return [...filled, ...empties];
+}
+
+function getHandcraftedLevel(level: number): LevelConfig | null {
+  if (level === 1) {
+    // Super satisfying instant-onboarding intro level (3 pours to win)
+    return {
+      level: 1,
+      tubes: [
+        ['coral', 'sky', 'coral', 'sky'],
+        ['sky', 'coral', 'sky', 'coral'],
+        [],
+      ],
+      colorCount: 2,
+      emptyTubes: 1,
+      parMoves: 4,
+      difficulty: 'easy',
+    };
+  }
+  if (level === 2) {
+    return {
+      level: 2,
+      tubes: [
+        ['emerald', 'amber', 'sky', 'emerald'],
+        ['sky', 'emerald', 'amber', 'sky'],
+        ['amber', 'sky', 'emerald', 'amber'],
+        [],
+        [],
+      ],
+      colorCount: 3,
+      emptyTubes: 2,
+      parMoves: 10,
+      difficulty: 'easy',
+    };
+  }
+  return null;
+}
+
+export function generateLevel(level: number): LevelConfig {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const handcrafted = getHandcraftedLevel(safeLevel);
+  if (handcrafted) {
+    return {
+      ...handcrafted,
+      tubes: cloneTubes(handcrafted.tubes),
+    };
+  }
+
+  const { colorCount, emptyTubes, scrambleSteps, difficulty } = getLevelParams(safeLevel);
+
+  let tubes: Tube[] = [];
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const rng = createSeededRng(safeLevel * 7919 + attempt * 104729 + 1337);
+    const chosenColors = shuffleArray(COLOR_ORDER, rng).slice(0, colorCount);
+    tubes = scrambleByReversePours(chosenColors, emptyTubes, scrambleSteps, rng);
+
+    const hasPreSolved = tubes.some(isTubeComplete);
+    if (!isSolved(tubes) && !hasPreSolved) {
+      break;
+    }
+  }
+
+  // Verify difficulty and set a fair par move count
+  let parMoves = Math.round(colorCount * 3.4);
+  if (colorCount <= 6) {
+    const solution = findSolutionPath(tubes, 12000);
+    if (solution && solution.length > 0) {
+      parMoves = Math.max(solution.length, colorCount * 2);
+    }
+  }
+
+  return {
+    level: safeLevel,
+    tubes,
+    colorCount,
+    emptyTubes,
+    parMoves,
+    difficulty,
+  };
+}

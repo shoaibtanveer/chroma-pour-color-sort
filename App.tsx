@@ -1,19 +1,539 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Platform, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { RewardedAdModal } from './src/components/RewardedAdModal';
+import { ECONOMY } from './src/constants/ads';
+import { THEMES } from './src/constants/themes';
+import { getBestHintMove, type HintMove } from './src/engine/hintSolver';
+import { generateLevel } from './src/engine/levelGenerator';
+import {
+  applyPour,
+  calculateStars,
+  cloneTubes,
+  isSolved,
+  undoMove,
+} from './src/engine/puzzleEngine';
+import type {
+  LevelConfig,
+  PersistedState,
+  PourMove,
+  ScreenName,
+  ThemeId,
+  Tube,
+} from './src/engine/types';
+import { GameScreen, type WinSummary } from './src/screens/GameScreen';
+import { HomeScreen } from './src/screens/HomeScreen';
+import { LevelsScreen } from './src/screens/LevelsScreen';
+import { SettingsModal } from './src/screens/SettingsModal';
+import { ShopScreen } from './src/screens/ShopScreen';
+import { initializeMobileAds } from './src/services/ads';
+import {
+  triggerCompleteTubeHaptic,
+  triggerErrorHaptic,
+  triggerPourHaptic,
+  triggerSelectHaptic,
+  triggerWinHaptic,
+} from './src/services/haptics';
+import {
+  playCoinSound,
+  playErrorSound,
+  playPourSound,
+  playSelectSound,
+  playTubeCompleteSound,
+  playWinSound,
+} from './src/services/sounds';
+import {
+  clearPersistedState,
+  computeUpdatedStreak,
+  DEFAULT_PERSISTED_STATE,
+  loadPersistedState,
+  savePersistedState,
+} from './src/services/storage';
+
+interface PendingReward {
+  label: string;
+  onClaim: () => void;
+}
 
 export default function App() {
+  const [hydrated, setHydrated] = useState(false);
+  const [state, setState] = useState<PersistedState>(DEFAULT_PERSISTED_STATE);
+  const [screen, setScreen] = useState<ScreenName>('home');
+  const [returnScreen, setReturnScreen] = useState<ScreenName>('home');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Active level state
+  const [levelConfig, setLevelConfig] = useState<LevelConfig>(() => generateLevel(1));
+  const [tubes, setTubes] = useState<Tube[]>(() => cloneTubes(generateLevel(1).tubes));
+  const [history, setHistory] = useState<PourMove[]>([]);
+  const [selectedTube, setSelectedTube] = useState<number | null>(null);
+  const [moves, setMoves] = useState(0);
+  const [freeUndosLeft, setFreeUndosLeft] = useState(ECONOMY.FREE_UNDOS_PER_LEVEL);
+  const [freeHintsLeft, setFreeHintsLeft] = useState(ECONOMY.FREE_HINTS_PER_LEVEL);
+  const [extraTubesAdded, setExtraTubesAdded] = useState(0);
+  const [hint, setHint] = useState<HintMove | null>(null);
+  const [shakeMap, setShakeMap] = useState<Record<number, number>>({});
+  const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+
+  // Rewarded ad preview modal
+  const [pendingReward, setPendingReward] = useState<PendingReward | null>(null);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const theme = THEMES[state.selectedTheme] ?? THEMES.midnight;
+
+  const flashBanner = useCallback((msg: string) => {
+    setStatusBanner(msg);
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = setTimeout(() => setStatusBanner(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      await initializeMobileAds();
+      const loaded = await loadPersistedState();
+      if (!mounted) return;
+      setState(loaded);
+      const initialCfg = generateLevel(loaded.currentLevel);
+      setLevelConfig(initialCfg);
+      setTubes(cloneTubes(initialCfg.tubes));
+      setHydrated(true);
+    })();
+    return () => {
+      mounted = false;
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
+
+  const persistUpdate = useCallback((updater: (prev: PersistedState) => PersistedState) => {
+    setState((prev) => {
+      const next = updater(prev);
+      void savePersistedState(next);
+      return next;
+    });
+  }, []);
+
+  const startLevel = useCallback(
+    (levelNum: number) => {
+      const cfg = generateLevel(levelNum);
+      setLevelConfig(cfg);
+      setTubes(cloneTubes(cfg.tubes));
+      setHistory([]);
+      setSelectedTube(null);
+      setMoves(0);
+      setFreeUndosLeft(ECONOMY.FREE_UNDOS_PER_LEVEL);
+      setFreeHintsLeft(ECONOMY.FREE_HINTS_PER_LEVEL);
+      setExtraTubesAdded(0);
+      setHint(null);
+      setShakeMap({});
+      setWinSummary(null);
+      setStatusBanner(null);
+      persistUpdate((prev) => ({
+        ...prev,
+        currentLevel: levelNum,
+      }));
+      setScreen('game');
+    },
+    [persistUpdate]
+  );
+
+  const triggerShake = useCallback((index: number) => {
+    setShakeMap((prev) => ({
+      ...prev,
+      [index]: (prev[index] ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleWin = useCallback(
+    (finalMoves: number) => {
+      const stars = calculateStars(finalMoves, levelConfig.parMoves);
+      const baseCoins = ECONOMY.LEVEL_WIN_BASE_COINS;
+      const starBonus = stars === 3 ? ECONOMY.THREE_STAR_BONUS : 0;
+      const streakUpdate = computeUpdatedStreak(state.streak, state.lastCompletedDate);
+      const streakBonus = streakUpdate.isFirstWinToday ? ECONOMY.DAILY_STREAK_BONUS : 0;
+
+      playWinSound(state.soundEnabled);
+      void triggerWinHaptic(state.hapticsEnabled);
+
+      setWinSummary({
+        stars,
+        baseCoins,
+        starBonus,
+        streakBonus,
+        newStreak: streakUpdate.streak,
+      });
+
+      persistUpdate((prev) => {
+        const prevBest = prev.levelStars[levelConfig.level] ?? 0;
+        const nextLevel = levelConfig.level + 1;
+        return {
+          ...prev,
+          coins: prev.coins + baseCoins + starBonus + streakBonus,
+          streak: streakUpdate.streak,
+          lastCompletedDate: streakUpdate.today,
+          totalLevelsWon: prev.totalLevelsWon + 1,
+          highestUnlocked: Math.max(prev.highestUnlocked, nextLevel),
+          levelStars: {
+            ...prev.levelStars,
+            [levelConfig.level]: Math.max(prevBest, stars),
+          },
+        };
+      });
+    },
+    [
+      levelConfig.level,
+      levelConfig.parMoves,
+      persistUpdate,
+      state.hapticsEnabled,
+      state.lastCompletedDate,
+      state.soundEnabled,
+      state.streak,
+    ]
+  );
+
+  const handleTubePress = useCallback(
+    (index: number) => {
+      if (winSummary) return;
+
+      // Nothing selected yet
+      if (selectedTube === null) {
+        if (tubes[index].length === 0) {
+          triggerShake(index);
+          return;
+        }
+        setSelectedTube(index);
+        playSelectSound(state.soundEnabled);
+        void triggerSelectHaptic(state.hapticsEnabled);
+        return;
+      }
+
+      // Deselect when tapping same tube
+      if (selectedTube === index) {
+        setSelectedTube(null);
+        playSelectSound(state.soundEnabled);
+        void triggerSelectHaptic(state.hapticsEnabled);
+        return;
+      }
+
+      // Attempt pour
+      const result = applyPour(tubes, selectedTube, index);
+      if (!result) {
+        // Invalid pour — shake target; if target has liquid, switch selection smoothly for nice UX
+        triggerShake(index);
+        playErrorSound(state.soundEnabled);
+        void triggerErrorHaptic(state.hapticsEnabled);
+        if (tubes[index].length > 0) {
+          setSelectedTube(index);
+        } else {
+          setSelectedTube(null);
+        }
+        return;
+      }
+
+      const nextMoves = moves + 1;
+      setTubes(result.nextTubes);
+      setHistory((prev) => [...prev, result.move]);
+      setSelectedTube(null);
+      setMoves(nextMoves);
+      setHint(null);
+
+      if (result.completedTarget) {
+        playTubeCompleteSound(state.soundEnabled);
+        void triggerCompleteTubeHaptic(state.hapticsEnabled);
+      } else {
+        playPourSound(state.soundEnabled, result.move.count);
+        void triggerPourHaptic(state.hapticsEnabled);
+      }
+
+      if (isSolved(result.nextTubes)) {
+        handleWin(nextMoves);
+      }
+    },
+    [
+      handleWin,
+      moves,
+      selectedTube,
+      state.hapticsEnabled,
+      state.soundEnabled,
+      triggerShake,
+      tubes,
+      winSummary,
+    ]
+  );
+
+  const executeUndo = useCallback(() => {
+    setHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setTubes((currentTubes) => undoMove(currentTubes, last));
+      setSelectedTube(null);
+      setHint(null);
+      setMoves((m) => Math.max(0, m - 1));
+      playSelectSound(state.soundEnabled);
+      void triggerSelectHaptic(state.hapticsEnabled);
+      return prev.slice(0, -1);
+    });
+  }, [state.hapticsEnabled, state.soundEnabled]);
+
+  const handleUndo = useCallback(() => {
+    if (history.length === 0 || winSummary) return;
+    if (freeUndosLeft > 0) {
+      setFreeUndosLeft((n) => n - 1);
+      executeUndo();
+      return;
+    }
+    setPendingReward({
+      label: '+3 Undos',
+      onClaim: () => {
+        setFreeUndosLeft(2);
+        executeUndo();
+        flashBanner('Unlocked +3 Undos!');
+      },
+    });
+  }, [executeUndo, flashBanner, freeUndosLeft, history.length, winSummary]);
+
+  const revealHint = useCallback(() => {
+    const move = getBestHintMove(tubes);
+    if (!move) {
+      flashBanner('Try Undo or add an Extra Tube!');
+      return;
+    }
+    setHint(move);
+    setSelectedTube(move.from);
+    playSelectSound(state.soundEnabled);
+    flashBanner('Pour from highlighted tube to target');
+  }, [flashBanner, state.soundEnabled, tubes]);
+
+  const handleHint = useCallback(() => {
+    if (winSummary) return;
+    if (freeHintsLeft > 0) {
+      setFreeHintsLeft((n) => n - 1);
+      revealHint();
+      return;
+    }
+    setPendingReward({
+      label: '+1 Smart Hint',
+      onClaim: () => {
+        revealHint();
+      },
+    });
+  }, [freeHintsLeft, revealHint, winSummary]);
+
+  const handleAddExtraTube = useCallback(() => {
+    if (extraTubesAdded >= ECONOMY.MAX_EXTRA_TUBES || winSummary) return;
+    setPendingReward({
+      label: '+1 Extra Empty Tube',
+      onClaim: () => {
+        setTubes((prev) => [...prev, []]);
+        setExtraTubesAdded((n) => n + 1);
+        setHint(null);
+        playCoinSound(state.soundEnabled);
+        flashBanner('Extra empty tube added!');
+      },
+    });
+  }, [extraTubesAdded, flashBanner, state.soundEnabled, winSummary]);
+
+  const handleOpenShop = useCallback(() => {
+    setReturnScreen(screen);
+    setScreen('shop');
+  }, [screen]);
+
+  const handleWatchCoinsAd = useCallback(() => {
+    setPendingReward({
+      label: `+${ECONOMY.REWARDED_AD_COINS} Coins`,
+      onClaim: () => {
+        persistUpdate((prev) => ({
+          ...prev,
+          coins: prev.coins + ECONOMY.REWARDED_AD_COINS,
+        }));
+        playCoinSound(state.soundEnabled);
+        flashBanner(`+${ECONOMY.REWARDED_AD_COINS} bonus coins added!`);
+      },
+    });
+  }, [flashBanner, persistUpdate, state.soundEnabled]);
+
+  const handleToggleRemoveAds = useCallback(() => {
+    persistUpdate((prev) => ({
+      ...prev,
+      adsRemoved: !prev.adsRemoved,
+    }));
+    playCoinSound(state.soundEnabled);
+  }, [persistUpdate, state.soundEnabled]);
+
+  const handleSelectOrUnlockTheme = useCallback(
+    (themeId: ThemeId) => {
+      if (state.unlockedThemes.includes(themeId)) {
+        persistUpdate((prev) => ({ ...prev, selectedTheme: themeId }));
+        playSelectSound(state.soundEnabled);
+        return;
+      }
+      const target = THEMES[themeId];
+      if (state.coins < target.cost) {
+        const msg = `You need ${target.cost - state.coins} more coins to unlock ${target.name}. Watch a rewarded ad for +${ECONOMY.REWARDED_AD_COINS} coins!`;
+        if (Platform.OS === 'web') {
+          window.alert(msg);
+        } else {
+          Alert.alert('Not enough coins', msg);
+        }
+        return;
+      }
+      persistUpdate((prev) => ({
+        ...prev,
+        coins: prev.coins - target.cost,
+        unlockedThemes: [...prev.unlockedThemes, themeId],
+        selectedTheme: themeId,
+      }));
+      playCoinSound(state.soundEnabled);
+    },
+    [persistUpdate, state.coins, state.soundEnabled, state.unlockedThemes]
+  );
+
+  const handleResetProgress = useCallback(() => {
+    const runReset = async () => {
+      await clearPersistedState();
+      setState(DEFAULT_PERSISTED_STATE);
+      setSettingsOpen(false);
+      startLevel(1);
+      setScreen('home');
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm('Reset all levels, stars, streak, and coins?')) {
+        void runReset();
+      }
+    } else {
+      Alert.alert(
+        'Reset Progress',
+        'Reset all levels, stars, streak, and coins?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Reset', style: 'destructive', onPress: () => void runReset() },
+        ]
+      );
+    }
+  }, [startLevel]);
+
+  if (!hydrated) {
+    return (
+      <View style={[styles.loading, { backgroundColor: '#0C1022' }]}>
+        <ActivityIndicator size="large" color="#6C7BFF" />
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <SafeAreaProvider>
+      <LinearGradient colors={theme.bgGradient} style={styles.root}>
+        <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+        <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+          {screen === 'home' && (
+            <HomeScreen
+              theme={theme}
+              state={state}
+              onPlay={() => startLevel(state.currentLevel)}
+              onOpenLevels={() => setScreen('levels')}
+              onOpenShop={handleOpenShop}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          )}
+
+          {screen === 'game' && (
+            <GameScreen
+              theme={theme}
+              levelConfig={levelConfig}
+              tubes={tubes}
+              selectedTube={selectedTube}
+              moves={moves}
+              freeUndosLeft={freeUndosLeft}
+              freeHintsLeft={freeHintsLeft}
+              extraTubesAdded={extraTubesAdded}
+              canUndo={history.length > 0}
+              hint={hint}
+              shakeMap={shakeMap}
+              coins={state.coins}
+              adsRemoved={state.adsRemoved}
+              colorblindMode={state.colorblindMode}
+              winSummary={winSummary}
+              statusBanner={statusBanner}
+              onTubePress={handleTubePress}
+              onUndo={handleUndo}
+              onHint={handleHint}
+              onAddExtraTube={handleAddExtraTube}
+              onRestart={() => startLevel(levelConfig.level)}
+              onBack={() => setScreen('home')}
+              onOpenShop={handleOpenShop}
+              onNextLevel={() => startLevel(levelConfig.level + 1)}
+              onDoubleRewardAd={handleWatchCoinsAd}
+            />
+          )}
+
+          {screen === 'levels' && (
+            <LevelsScreen
+              theme={theme}
+              state={state}
+              onSelectLevel={(lvl) => startLevel(lvl)}
+              onBack={() => setScreen('home')}
+              onOpenShop={handleOpenShop}
+            />
+          )}
+
+          {screen === 'shop' && (
+            <ShopScreen
+              theme={theme}
+              state={state}
+              onBack={() => setScreen(returnScreen)}
+              onWatchCoinsAd={handleWatchCoinsAd}
+              onToggleRemoveAds={handleToggleRemoveAds}
+              onSelectOrUnlockTheme={handleSelectOrUnlockTheme}
+            />
+          )}
+
+          <SettingsModal
+            visible={settingsOpen}
+            theme={theme}
+            state={state}
+            onClose={() => setSettingsOpen(false)}
+            onToggleSound={() =>
+              persistUpdate((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
+            }
+            onToggleHaptics={() =>
+              persistUpdate((prev) => ({ ...prev, hapticsEnabled: !prev.hapticsEnabled }))
+            }
+            onToggleColorblind={() =>
+              persistUpdate((prev) => ({ ...prev, colorblindMode: !prev.colorblindMode }))
+            }
+            onResetProgress={handleResetProgress}
+          />
+
+          <RewardedAdModal
+            visible={!!pendingReward}
+            rewardLabel={pendingReward?.label ?? ''}
+            theme={theme}
+            onCancel={() => setPendingReward(null)}
+            onComplete={() => {
+              const claim = pendingReward?.onClaim;
+              setPendingReward(null);
+              claim?.();
+            }}
+          />
+        </SafeAreaView>
+      </LinearGradient>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
-    backgroundColor: '#fff',
+  },
+  safe: {
+    flex: 1,
+  },
+  loading: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

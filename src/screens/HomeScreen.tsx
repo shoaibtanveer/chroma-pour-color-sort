@@ -1,0 +1,372 @@
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import React from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AdBanner } from '../components/AdBanner';
+import { GlassTube } from '../components/GlassTube';
+import type { GameTheme, PersistedState, Tube } from '../engine/types';
+
+interface HomeScreenProps {
+  theme: GameTheme;
+  state: PersistedState;
+  onPlay: () => void;
+  onOpenLevels: () => void;
+  onOpenShop: () => void;
+  onOpenSettings: () => void;
+}
+
+const HERO_TUBES: Tube[] = [
+  ['coral', 'coral', 'amber', 'amber'],
+  ['sky', 'sky', 'sky', 'sky'],
+  ['violet', 'emerald', 'emerald', 'violet'],
+  ['amber', 'coral', 'violet', 'emerald'],
+];
+
+export function HomeScreen({
+  theme,
+  state,
+  onPlay,
+  onOpenLevels,
+  onOpenShop,
+  onOpenSettings,
+}: HomeScreenProps) {
+  const totalStars = Object.values(state.levelStars).reduce((sum, s) => sum + s, 0);
+
+  return (
+    <View style={styles.root}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Top bar */}
+        <View style={styles.topBar}>
+          <View
+            style={[
+              styles.pill,
+              { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+            ]}
+          >
+            <Ionicons name="ellipse" size={11} color="#FFD166" />
+            <Text style={[styles.pillText, { color: theme.textPrimary }]}>{state.coins}</Text>
+          </View>
+
+          <View style={styles.topRight}>
+            <Pressable
+              onPress={onOpenShop}
+              style={[
+                styles.iconPill,
+                { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+              ]}
+              accessibilityLabel="Open shop and themes"
+            >
+              <Ionicons name="color-palette" size={18} color={theme.textPrimary} />
+            </Pressable>
+            <Pressable
+              onPress={onOpenSettings}
+              style={[
+                styles.iconPill,
+                { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+              ]}
+              accessibilityLabel="Open settings"
+            >
+              <Ionicons name="settings-sharp" size={18} color={theme.textPrimary} />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Brand */}
+        <View style={styles.heroHeader}>
+          <View style={[styles.taglineBadge, { backgroundColor: theme.badgeBg }]}>
+            <Text style={[styles.taglineText, { color: theme.accent }]}>
+              COLOR SORT PUZZLE
+            </Text>
+          </View>
+          <Text style={[styles.title, { color: theme.textPrimary }]}>Chroma Pour</Text>
+          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+            Sort every vial to match. Calm, tactile, and endlessly solvable.
+          </Text>
+        </View>
+
+        {/* Showcase tubes */}
+        <View
+          style={[
+            styles.showcaseCard,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.surfaceBorder,
+            },
+          ]}
+        >
+          <View style={styles.showcaseRow}>
+            {HERO_TUBES.map((tube, idx) => (
+              <GlassTube
+                key={idx}
+                tube={tube}
+                width={48}
+                height={128}
+                theme={theme}
+                isSelected={idx === 2}
+                colorblindMode={state.colorblindMode}
+                onPress={onPlay}
+              />
+            ))}
+          </View>
+        </View>
+
+        {/* Stats row */}
+        <View style={styles.statsRow}>
+          <View
+            style={[
+              styles.statCard,
+              { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+            ]}
+          >
+            <Ionicons name="flame" size={20} color="#FF8438" />
+            <Text style={[styles.statValue, { color: theme.textPrimary }]}>
+              {state.streak}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textMuted }]}>Day Streak</Text>
+          </View>
+
+          <View
+            style={[
+              styles.statCard,
+              { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+            ]}
+          >
+            <Ionicons name="star" size={20} color="#FFD166" />
+            <Text style={[styles.statValue, { color: theme.textPrimary }]}>
+              {totalStars}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textMuted }]}>Stars</Text>
+          </View>
+
+          <View
+            style={[
+              styles.statCard,
+              { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+            ]}
+          >
+            <Ionicons name="trophy" size={20} color={theme.success} />
+            <Text style={[styles.statValue, { color: theme.textPrimary }]}>
+              {state.totalLevelsWon}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textMuted }]}>Cleared</Text>
+          </View>
+        </View>
+
+        {/* Primary Play CTA */}
+        <Pressable
+          onPress={onPlay}
+          style={({ pressed }) => [
+            styles.playPressable,
+            { transform: [{ scale: pressed ? 0.97 : 1 }] },
+          ]}
+        >
+          <LinearGradient
+            colors={
+              theme.isDark
+                ? ['#6C7BFF', '#9B6BFF']
+                : ['#FF6B57', '#FF9357']
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.playButton, { shadowColor: theme.accentGlow }]}
+          >
+            <Ionicons name="play" size={22} color="#FFFFFF" />
+            <Text style={styles.playText}>Play Level {state.currentLevel}</Text>
+          </LinearGradient>
+        </Pressable>
+
+        {/* Secondary actions */}
+        <View style={styles.secondaryRow}>
+          <Pressable
+            onPress={onOpenLevels}
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.surfaceBorder,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="grid" size={18} color={theme.textPrimary} />
+            <Text style={[styles.secondaryBtnText, { color: theme.textPrimary }]}>
+              Levels
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={onOpenShop}
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              {
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.surfaceBorder,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="sparkles" size={18} color={theme.warning} />
+            <Text style={[styles.secondaryBtnText, { color: theme.textPrimary }]}>
+              {state.adsRemoved ? 'Themes' : 'Shop & Ads'}
+            </Text>
+          </Pressable>
+        </View>
+      </ScrollView>
+
+      <AdBanner
+        theme={theme}
+        adsRemoved={state.adsRemoved}
+        onRemoveAdsPress={onOpenShop}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 24,
+    maxWidth: 480,
+    width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'space-between',
+    gap: 18,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  pillText: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  iconPill: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  heroHeader: {
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  taglineBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 99,
+  },
+  taglineText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+  },
+  title: {
+    fontSize: 40,
+    fontWeight: '900',
+    letterSpacing: -0.8,
+  },
+  subtitle: {
+    fontSize: 15,
+    textAlign: 'center',
+    lineHeight: 21,
+    maxWidth: 300,
+  },
+  showcaseCard: {
+    borderRadius: 28,
+    borderWidth: 1,
+    paddingVertical: 18,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
+  showcaseRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 18,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  statCard: {
+    flex: 1,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+    gap: 4,
+  },
+  statValue: {
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  statLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  playPressable: {
+    width: '100%',
+  },
+  playButton: {
+    height: 60,
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  playText: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  secondaryRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  secondaryBtn: {
+    flex: 1,
+    height: 50,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  secondaryBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+});
