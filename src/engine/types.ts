@@ -21,7 +21,7 @@ export interface PourMove {
   count: number;
 }
 
-export type SpecialKind = 'hidden';
+export type SpecialKind = 'hidden' | 'vine';
 
 export interface LevelConfig {
   level: number;
@@ -30,8 +30,10 @@ export interface LevelConfig {
   emptyTubes: number;
   parMoves: number;
   difficulty: 'easy' | 'medium' | 'hard' | 'expert';
-  /** Special mechanic for this level, if any (e.g. hidden colours). */
+  /** Special mechanic for this level, if any (hidden colours / vine bottle). */
   special?: SpecialKind;
+  /** Index of the vine-locked tube on vine levels (locked until a tube completes). */
+  vineTubeIndex?: number;
   /** True when this board is the Daily Challenge. */
   isDaily?: boolean;
   /** Date key (YYYY-MM-DD) for Daily Challenge boards. */
@@ -66,9 +68,11 @@ export interface GameTheme {
   badgeBg: string;
 }
 
+export type VesselShape = 'classic' | 'soda' | 'jar' | 'goblet';
+
 export type ScreenName = 'home' | 'game' | 'levels' | 'shop';
 
-export type GameMode = 'classic' | 'challenge' | 'relax';
+export type GameMode = 'classic' | 'challenge' | 'relax' | 'balls';
 
 export interface PersistedState {
   currentLevel: number;
@@ -90,6 +94,12 @@ export interface PersistedState {
   achievementsUnlocked: string[];
   /** Total wins in Challenge mode. */
   challengeWins: number;
+  /** Last selected game mode, restored on launch. */
+  selectedMode: GameMode;
+  /** Selected vessel (bottle) shape skin. */
+  selectedVessel: VesselShape;
+  /** Vessel shape skins the player owns. */
+  unlockedVessels: VesselShape[];
 }
 
 export type RewardType = 'undo' | 'hint' | 'extraTube' | 'coins' | 'themePreview';

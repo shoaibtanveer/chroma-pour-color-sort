@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { LIQUID_COLORS } from '../constants/colors';
 import { isTubeComplete, TUBE_CAPACITY } from '../engine/puzzleEngine';
-import type { GameTheme, Tube } from '../engine/types';
+import type { GameTheme, Tube, VesselShape } from '../engine/types';
 
 interface GlassTubeProps {
   tube: Tube;
@@ -23,6 +23,16 @@ interface GlassTubeProps {
   colorblindMode?: boolean;
   /** Hidden-colours special level: layers below the top run show as "?". */
   hiddenMode?: boolean;
+  /** Render layers as glossy balls instead of liquid (Balls mode). */
+  renderStyle?: 'liquid' | 'balls';
+  /** Vessel shape skin. */
+  vessel?: VesselShape;
+  /** This is the vine bottle on a vine level. */
+  vine?: boolean;
+  /** Vine bottle still locked (leaves shown, cannot be used). */
+  vineLocked?: boolean;
+  /** Hide the vessel (pour overlay clone is showing it instead). */
+  ghost?: boolean;
   disabled?: boolean;
   onPress: () => void;
 }
@@ -38,6 +48,11 @@ export function GlassTube({
   shakeTrigger = 0,
   colorblindMode = false,
   hiddenMode = false,
+  renderStyle = 'liquid',
+  vessel = 'classic',
+  vine = false,
+  vineLocked = false,
+  ghost = false,
   disabled = false,
   onPress,
 }: GlassTubeProps) {
@@ -48,6 +63,14 @@ export function GlassTube({
   const tiltAnim = useRef(new Animated.Value(0)).current;
   const settleAnim = useRef(new Animated.Value(1)).current;
   const sparkleAnim = useRef(new Animated.Value(0)).current;
+  const vineAnim = useRef(new Animated.Value(vineLocked ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(vineAnim, {
+      toValue: vineLocked ? 1 : 0,
+      duration: 650,
+      useNativeDriver: true,
+    }).start();
+  }, [vineLocked, vineAnim]);
   const complete = isTubeComplete(tube);
   const prevComplete = useRef(complete);
   const prevLength = useRef(tube.length);
@@ -136,9 +159,20 @@ export function GlassTube({
   }, [isHintSource, isHintTarget, hintPulse]);
 
   const innerPadding = 4;
-  const liquidAreaHeight = height - 20;
+  // Vessel shape geometry (original skins): neck width/height, shoulder and
+  // base rounding differ per shape; goblet adds a stem under the bowl.
+  const geo =
+    vessel === 'soda'
+      ? { neckW: width * 0.44, neckH: 20, topR: width * 0.3, bottomR: width * 0.42, stemH: 0 }
+      : vessel === 'jar'
+        ? { neckW: width * 0.94, neckH: 10, topR: width * 0.16, bottomR: width * 0.28, stemH: 0 }
+        : vessel === 'goblet'
+          ? { neckW: width * 0.8, neckH: 8, topR: width * 0.12, bottomR: width * 0.5, stemH: 16 }
+          : { neckW: width * 0.58, neckH: 13, topR: width * 0.36, bottomR: width * 0.5, stemH: 0 };
+  const bodyHeight = height - geo.stemH;
+  const liquidAreaHeight = bodyHeight - 16;
   const segmentHeight = liquidAreaHeight / TUBE_CAPACITY;
-  const bottomRadius = Math.round(width / 2);
+  const bottomRadius = Math.round(geo.bottomR);
 
   const borderColor = complete
     ? theme.success
@@ -177,6 +211,7 @@ export function GlassTube({
         style={[
           styles.animatedWrap,
           {
+            opacity: ghost ? 0 : 1,
             transform: [
               { translateY: liftAnim },
               { translateX: shakeAnim },
@@ -267,15 +302,29 @@ export function GlassTube({
           ))}
 
         {/* Outer glow for selected or complete */}
+        {/* Bottle neck + rim */}
         <View
           style={[
             styles.tubeLip,
             {
-              width: width + 8,
+              width: geo.neckW + (vessel === 'jar' ? 8 : 5),
+              height: vessel === 'jar' ? 11 : 8,
               borderColor,
               backgroundColor: theme.tubeGlass,
             },
           ]}
+        />
+        <View
+          style={{
+            width: geo.neckW,
+            height: geo.neckH,
+            borderLeftWidth: 1.75,
+            borderRightWidth: 1.75,
+            borderColor,
+            backgroundColor: theme.tubeGlass,
+            marginBottom: -2,
+            zIndex: 1,
+          }}
         />
 
         <View
@@ -283,9 +332,11 @@ export function GlassTube({
             styles.tubeBody,
             {
               width,
-              height,
+              height: bodyHeight,
               borderColor,
               backgroundColor: theme.tubeGlass,
+              borderTopLeftRadius: geo.topR,
+              borderTopRightRadius: geo.topR,
               borderBottomLeftRadius: bottomRadius,
               borderBottomRightRadius: bottomRadius,
               borderWidth: isSelected || complete || isHintSource || isHintTarget ? 2.5 : 1.75,
@@ -321,9 +372,11 @@ export function GlassTube({
                 <LinearGradient
                   key={`${idx}-${colorId}`}
                   colors={
-                    isHidden
-                      ? ['#4A5068', '#343A50', '#232840']
-                      : [spec.top, spec.main, spec.bottom]
+                    renderStyle === 'balls'
+                      ? ['transparent', 'transparent', 'transparent']
+                      : isHidden
+                        ? ['#4A5068', '#343A50', '#232840']
+                        : [spec.top, spec.main, spec.bottom]
                   }
                   start={{ x: 0.2, y: 0 }}
                   end={{ x: 0.85, y: 1 }}
@@ -339,8 +392,25 @@ export function GlassTube({
                     },
                   ]}
                 >
+                  {/* Tiny bubbles in the liquid */}
+                  {renderStyle === 'liquid' && !isHidden &&
+                    BUBBLES.map((b, bi) => (
+                      <View
+                        key={bi}
+                        pointerEvents="none"
+                        style={{
+                          position: 'absolute',
+                          left: `${b.x + ((idx * 13 + bi * 7) % 9)}%` as never,
+                          top: `${b.y}%` as never,
+                          width: b.s,
+                          height: b.s,
+                          borderRadius: b.s / 2,
+                          backgroundColor: 'rgba(255,255,255,0.35)',
+                        }}
+                      />
+                    ))}
                   {/* Surface meniscus highlight on top exposed layer */}
-                  {isTop && (
+                  {isTop && renderStyle === 'liquid' && (
                     <View
                       style={[
                         styles.meniscus,
@@ -348,7 +418,55 @@ export function GlassTube({
                       ]}
                     />
                   )}
-                  {isHidden ? (
+                  {renderStyle === 'balls' && (
+                    <LinearGradient
+                      colors={
+                        isHidden
+                          ? ['#5A6178', '#3A4058', '#262C42']
+                          : [spec.top, spec.main, spec.bottom]
+                      }
+                      start={{ x: 0.2, y: 0 }}
+                      end={{ x: 0.85, y: 1 }}
+                      style={{
+                        width: Math.min(width - 13, segmentHeight - 3),
+                        height: Math.min(width - 13, segmentHeight - 3),
+                        borderRadius: 99,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        shadowColor: spec.main,
+                        shadowOffset: { width: 0, height: 2 },
+                        shadowOpacity: 0.45,
+                        shadowRadius: 4,
+                        elevation: 3,
+                      }}
+                    >
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          position: 'absolute',
+                          left: '18%',
+                          top: '12%',
+                          width: '26%',
+                          height: '18%',
+                          borderRadius: 99,
+                          backgroundColor: 'rgba(255,255,255,0.65)',
+                          transform: [{ rotate: '-24deg' }],
+                        }}
+                      />
+                      {(isHidden || colorblindMode) && (
+                        <Text
+                          style={{
+                            color: isHidden ? 'rgba(255,255,255,0.8)' : spec.symbolColor,
+                            fontWeight: '800',
+                            fontSize: Math.max(11, Math.round(width * 0.26)),
+                          }}
+                        >
+                          {isHidden ? '?' : spec.symbol}
+                        </Text>
+                      )}
+                    </LinearGradient>
+                  )}
+                  {renderStyle === 'liquid' && isHidden ? (
                     <Text
                       style={[
                         styles.symbolText,
@@ -360,7 +478,7 @@ export function GlassTube({
                     >
                       ?
                     </Text>
-                  ) : colorblindMode && (
+                  ) : renderStyle === 'liquid' && colorblindMode && (
                     <Text
                       style={[
                         styles.symbolText,
@@ -385,7 +503,7 @@ export function GlassTube({
               styles.glassHighlight,
               {
                 backgroundColor: theme.tubeHighlight,
-                height: height - 28,
+                height: bodyHeight - 24,
                 borderBottomLeftRadius: bottomRadius,
               },
             ]}
@@ -396,11 +514,93 @@ export function GlassTube({
               styles.glassHighlightThin,
               {
                 backgroundColor: theme.tubeHighlight,
-                height: height - 38,
+                height: bodyHeight - 34,
               },
             ]}
           />
         </View>
+
+        {/* Goblet stem + base */}
+        {geo.stemH > 0 && (
+          <View style={{ alignItems: 'center', marginTop: -2 }}>
+            <View
+              style={{
+                width: 7,
+                height: geo.stemH - 5,
+                backgroundColor: theme.tubeGlass,
+                borderLeftWidth: 1.5,
+                borderRightWidth: 1.5,
+                borderColor,
+              }}
+            />
+            <View
+              style={{
+                width: width * 0.72,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: theme.tubeGlass,
+                borderWidth: 1.5,
+                borderColor,
+              }}
+            />
+          </View>
+        )}
+
+        {/* Vine leaves overlay (fades away when unlocked) */}
+        {vine && (
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 18,
+              width: width + 14,
+              height: bodyHeight + geo.neckH,
+              opacity: vineAnim,
+              transform: [
+                {
+                  scale: vineAnim.interpolate({ inputRange: [0, 1], outputRange: [1.25, 1] }),
+                },
+              ],
+              zIndex: 8,
+            }}
+          >
+            {LEAVES.map((leaf, i) => (
+              <View
+                key={i}
+                style={{
+                  position: 'absolute',
+                  left: `${leaf.x}%` as never,
+                  top: `${leaf.y}%` as never,
+                  width: leaf.w,
+                  height: leaf.w * 0.58,
+                  borderTopLeftRadius: leaf.w,
+                  borderBottomRightRadius: leaf.w,
+                  backgroundColor: leaf.c,
+                  borderWidth: 1,
+                  borderColor: 'rgba(10,60,30,0.35)',
+                  transform: [{ rotate: `${leaf.r}deg` }],
+                }}
+              />
+            ))}
+            <View
+              style={{
+                position: 'absolute',
+                top: -8,
+                alignSelf: 'center',
+                backgroundColor: '#1E7A46',
+                paddingHorizontal: 7,
+                paddingVertical: 2,
+                borderRadius: 99,
+                borderWidth: 1.5,
+                borderColor: '#B9F0CD',
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 8.5, fontWeight: '900', letterSpacing: 0.6 }}>
+                VINE
+              </Text>
+            </View>
+          </Animated.View>
+        )}
 
         {/* Ground shadow */}
         <View
@@ -417,6 +617,26 @@ export function GlassTube({
     </Pressable>
   );
 }
+
+const BUBBLES = [
+  { x: 18, y: 58, s: 4 },
+  { x: 62, y: 34, s: 3 },
+  { x: 40, y: 76, s: 2.5 },
+];
+
+const LEAVES = [
+  { x: 2, y: 4, w: 26, r: -32, c: '#2FA85C' },
+  { x: 52, y: 0, w: 28, r: 24, c: '#238A4B' },
+  { x: 24, y: 16, w: 30, r: -12, c: '#35BC68' },
+  { x: 58, y: 26, w: 26, r: 40, c: '#2FA85C' },
+  { x: 0, y: 34, w: 28, r: -44, c: '#1E7A46' },
+  { x: 34, y: 42, w: 30, r: 14, c: '#35BC68' },
+  { x: 60, y: 54, w: 26, r: -26, c: '#238A4B' },
+  { x: 6, y: 62, w: 28, r: 30, c: '#2FA85C' },
+  { x: 38, y: 72, w: 28, r: -18, c: '#1E7A46' },
+  { x: 62, y: 84, w: 24, r: 36, c: '#35BC68' },
+  { x: 10, y: 88, w: 24, r: -30, c: '#238A4B' },
+];
 
 const SPARKLES = [
   { dx: -34, dy: -42, color: '#FFD166' },
@@ -486,7 +706,6 @@ const styles = StyleSheet.create({
   },
   tubeBody: {
     overflow: 'hidden',
-    borderTopWidth: 0,
     justifyContent: 'flex-end',
     shadowOffset: { width: 0, height: 6 },
     elevation: 6,

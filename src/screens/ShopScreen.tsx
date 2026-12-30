@@ -5,7 +5,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ACHIEVEMENTS } from '../constants/achievements';
 import { ECONOMY } from '../constants/ads';
 import { THEME_LIST } from '../constants/themes';
-import type { GameTheme, PersistedState, ThemeId } from '../engine/types';
+import { VESSELS } from '../constants/vessels';
+import { GlassTube } from '../components/GlassTube';
+import type { GameTheme, PersistedState, ThemeId, VesselShape } from '../engine/types';
 
 interface ShopScreenProps {
   theme: GameTheme;
@@ -14,6 +16,7 @@ interface ShopScreenProps {
   onWatchCoinsAd: () => void;
   onToggleRemoveAds: () => void;
   onSelectOrUnlockTheme: (themeId: ThemeId) => void;
+  onSelectOrUnlockVessel: (vesselId: VesselShape) => void;
 }
 
 export function ShopScreen({
@@ -23,6 +26,7 @@ export function ShopScreen({
   onWatchCoinsAd,
   onToggleRemoveAds,
   onSelectOrUnlockTheme,
+  onSelectOrUnlockVessel,
 }: ShopScreenProps) {
   return (
     <View style={styles.root}>
@@ -224,6 +228,82 @@ export function ShopScreen({
             );
           })}
         </View>
+        {/* Vessel shape skins */}
+        <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+          Bottle Shapes
+        </Text>
+        <View style={styles.themeList}>
+          {VESSELS.map((v) => {
+            const unlocked = state.unlockedVessels.includes(v.id);
+            const active = state.selectedVessel === v.id;
+            const canAfford = state.coins >= v.cost;
+            return (
+              <Pressable
+                key={v.id}
+                onPress={() => onSelectOrUnlockVessel(v.id)}
+                style={[
+                  styles.themeCard,
+                  {
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: active ? theme.accent : theme.surfaceBorder,
+                    borderWidth: active ? 2 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.vesselPreview}>
+                  <GlassTube
+                    tube={['coral', 'amber', 'sky', 'violet']}
+                    width={34}
+                    height={72}
+                    theme={theme}
+                    isSelected={false}
+                    vessel={v.id}
+                    onPress={() => onSelectOrUnlockVessel(v.id)}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>{v.name}</Text>
+                  <Text style={[styles.cardSub, { color: theme.textMuted }]}>{v.description}</Text>
+                </View>
+                {active ? (
+                  <View style={[styles.statusChip, { backgroundColor: theme.success }]}>
+                    <Text style={styles.statusChipText}>ON</Text>
+                  </View>
+                ) : unlocked ? (
+                  <View
+                    style={[
+                      styles.statusChip,
+                      { backgroundColor: theme.surface, borderColor: theme.surfaceBorder, borderWidth: 1 },
+                    ]}
+                  >
+                    <Text style={[styles.statusChipText, { color: theme.textPrimary }]}>USE</Text>
+                  </View>
+                ) : (
+                  <View
+                    style={[
+                      styles.statusChip,
+                      {
+                        backgroundColor: canAfford ? '#FFD166' : theme.surfaceElevated,
+                        borderColor: canAfford ? '#FFD166' : theme.surfaceBorder,
+                        borderWidth: canAfford ? 0 : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusChipText,
+                        { color: canAfford ? '#191303' : theme.textSecondary },
+                      ]}
+                    >
+                      {v.cost}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+
         {/* Achievements */}
         <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
           Achievements ({state.achievementsUnlocked.length}/{ACHIEVEMENTS.length})
@@ -424,6 +504,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 14,
     gap: 4,
+  },
+  vesselPreview: {
+    width: 58,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   achIcon: {
     width: 44,

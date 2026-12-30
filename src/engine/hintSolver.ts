@@ -52,7 +52,8 @@ function scoreMove(tubes: Tube[], from: number, to: number): number {
  */
 export function findSolutionPath(
   initialTubes: Tube[],
-  maxNodes = 40000
+  maxNodes = 40000,
+  lockedIndex = -1
 ): HintMove[] | null {
   if (isSolved(initialTubes)) return [];
 
@@ -64,10 +65,12 @@ export function findSolutionPath(
     let usedEmptyTarget = false;
 
     for (let from = 0; from < tubes.length; from++) {
+      if (from === lockedIndex) continue;
       const source = tubes[from];
       if (source.length === 0 || isTubeComplete(source)) continue;
 
       for (let to = 0; to < tubes.length; to++) {
+        if (to === lockedIndex) continue;
         if (!isMeaningfulPour(tubes, from, to)) continue;
         const target = tubes[to];
 
@@ -101,7 +104,7 @@ export function findSolutionPath(
     const current = stack.pop()!;
     visitedCount++;
 
-    if (current.path.length > 65) continue;
+    if (current.path.length > 90) continue;
 
     const moves = getOrderedMoves(current.tubes);
     // Push in reverse order so highest-scored move is popped first
@@ -132,16 +135,18 @@ export function findSolutionPath(
  * Returns the best single next move for the player's Hint button.
  * Falls back to the highest-scoring legal move if the solver hits its node limit.
  */
-export function getBestHintMove(tubes: Tube[]): HintMove | null {
-  const path = findSolutionPath(tubes, 25000);
+export function getBestHintMove(tubes: Tube[], lockedIndex = -1): HintMove | null {
+  const path = findSolutionPath(tubes, 25000, lockedIndex);
   if (path && path.length > 0) {
     return path[0];
   }
 
   let best: { move: HintMove; score: number } | null = null;
   for (let from = 0; from < tubes.length; from++) {
+    if (from === lockedIndex) continue;
     if (tubes[from].length === 0 || isTubeComplete(tubes[from])) continue;
     for (let to = 0; to < tubes.length; to++) {
+      if (to === lockedIndex) continue;
       if (!isMeaningfulPour(tubes, from, to)) continue;
       const score = scoreMove(tubes, from, to);
       if (!best || score > best.score) {

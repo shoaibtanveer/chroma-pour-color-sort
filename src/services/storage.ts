@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { PersistedState } from '../engine/types';
+import type { GameMode, PersistedState, VesselShape } from '../engine/types';
 
 const STORAGE_KEY = '@chroma_pour_state_v1';
 
@@ -20,6 +20,9 @@ export const DEFAULT_PERSISTED_STATE: PersistedState = {
   dailyCompletedDates: [],
   achievementsUnlocked: [],
   challengeWins: 0,
+  selectedMode: 'classic',
+  selectedVessel: 'classic',
+  unlockedVessels: ['classic'],
 };
 
 export function getTodayKey(date = new Date()): string {
@@ -74,6 +77,26 @@ export async function loadPersistedState(): Promise<PersistedState> {
         typeof parsed.challengeWins === 'number' && parsed.challengeWins >= 0
           ? parsed.challengeWins
           : 0,
+      selectedMode: (['classic', 'challenge', 'relax', 'balls'] as GameMode[]).includes(
+        parsed.selectedMode as GameMode
+      )
+        ? (parsed.selectedMode as GameMode)
+        : 'classic',
+      selectedVessel: (['classic', 'soda', 'jar', 'goblet'] as VesselShape[]).includes(
+        parsed.selectedVessel as VesselShape
+      )
+        ? (parsed.selectedVessel as VesselShape)
+        : 'classic',
+      unlockedVessels: Array.isArray(parsed.unlockedVessels)
+        ? Array.from(
+            new Set<VesselShape>([
+              'classic',
+              ...parsed.unlockedVessels.filter((v): v is VesselShape =>
+                (['classic', 'soda', 'jar', 'goblet'] as VesselShape[]).includes(v as VesselShape)
+              ),
+            ])
+          )
+        : ['classic'],
     };
   } catch {
     return DEFAULT_PERSISTED_STATE;

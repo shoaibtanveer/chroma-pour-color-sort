@@ -126,10 +126,12 @@ export function undoMove(tubes: Tube[], move: PourMove): Tube[] {
   return nextTubes;
 }
 
-export function hasAnyValidMove(tubes: Tube[]): boolean {
+export function hasAnyValidMove(tubes: Tube[], lockedIndex = -1): boolean {
   for (let i = 0; i < tubes.length; i++) {
+    if (i === lockedIndex) continue;
     if (tubes[i].length === 0 || isTubeComplete(tubes[i])) continue;
     for (let j = 0; j < tubes.length; j++) {
+      if (j === lockedIndex) continue;
       if (isMeaningfulPour(tubes, i, j)) return true;
     }
   }

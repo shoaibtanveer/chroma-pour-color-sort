@@ -13,10 +13,20 @@ import {
 import { AdBanner } from '../components/AdBanner';
 import { ConfettiBurst } from '../components/ConfettiBurst';
 import { GlassTube } from '../components/GlassTube';
+import { Mascot } from '../components/Mascot';
+import { LIQUID_COLORS } from '../constants/colors';
 import { ECONOMY } from '../constants/ads';
 import type { HintMove } from '../engine/hintSolver';
 import { countCompletedTubes, hasAnyValidMove } from '../engine/puzzleEngine';
-import type { GameTheme, LevelConfig, Tube } from '../engine/types';
+import type { ColorId, GameTheme, LevelConfig, Tube, VesselShape } from '../engine/types';
+
+export interface PourAnimation {
+  id: number;
+  from: number;
+  to: number;
+  color: ColorId;
+  sourceTube: Tube;
+}
 
 export interface WinSummary {
   stars: number;
@@ -43,6 +53,12 @@ interface GameScreenProps {
   colorblindMode: boolean;
   winSummary: WinSummary | null;
   statusBanner: string | null;
+  /** Active pour animation (input locked while set). */
+  pouring: PourAnimation | null;
+  /** Index of the still-locked vine bottle, or -1. */
+  vineLockedIndex: number;
+  renderStyle: 'liquid' | 'balls';
+  vessel: VesselShape;
   onTubePress: (index: number) => void;
   onUndo: () => void;
   onHint: () => void;
@@ -133,6 +149,10 @@ export function GameScreen({
   colorblindMode,
   winSummary,
   statusBanner,
+  pouring,
+  vineLockedIndex,
+  renderStyle,
+  vessel,
   onTubePress,
   onUndo,
   onHint,
@@ -147,35 +167,39 @@ export function GameScreen({
   const boardMaxWidth = Math.min(windowWidth - 28, 480);
 
   const isDeadlocked = useMemo(
-    () => !winSummary && !hasAnyValidMove(tubes),
-    [tubes, winSummary]
+    () => !winSummary && !pouring && !hasAnyValidMove(tubes, vineLockedIndex),
+    [tubes, winSummary, pouring, vineLockedIndex]
   );
   const completedCount = useMemo(() => countCompletedTubes(tubes), [tubes]);
 
   // Split tubes cleanly into 1 or 2 balanced rows
   const { rows, tubeWidth, tubeHeight, gap } = useMemo(() => {
     const count = tubes.length;
-    let rowList: number[][] = [];
-    if (count <= 5) {
-      rowList = [Array.from({ length: count }, (_, i) => i)];
-    } else {
-      const topRowCount = Math.ceil(count / 2);
-      rowList = [
-        Array.from({ length: topRowCount }, (_, i) => i),
-        Array.from({ length: count - topRowCount }, (_, i) => topRowCount + i),
-      ];
+    // 1 row up to 5 tubes, 2 rows up to 10, then 3 neat rows for the
+    // big endgame boards (up to 14 tubes).
+    const rowCount = count <= 5 ? 1 : count <= 10 ? 2 : 3;
+    const perRow = Math.ceil(count / rowCount);
+    const rowList: number[][] = [];
+    for (let r = 0; r < rowCount; r++) {
+      const start = r * perRow;
+      if (start >= count) break;
+      rowList.push(
+        Array.from({ length: Math.min(perRow, count - start) }, (_, i) => start + i)
+      );
     }
     const maxPerRow = Math.max(...rowList.map((r) => r.length));
-    const computedGap = maxPerRow >= 6 ? 10 : maxPerRow === 5 ? 14 : 18;
+    const computedGap = maxPerRow >= 6 ? 9 : maxPerRow === 5 ? 13 : 18;
     const rawWidth = Math.floor(
-      (boardMaxWidth - computedGap * (maxPerRow - 1) - 16) / maxPerRow
+      (boardMaxWidth - computedGap * (maxPerRow - 1) - 10) / maxPerRow
     );
-    const clampedW = Math.max(40, Math.min(58, rawWidth));
+    const clampedW = Math.max(33, Math.min(58, rawWidth));
     const maxHeightForRows =
       rowList.length === 1
         ? Math.min(200, Math.floor(windowHeight * 0.34))
-        : Math.min(156, Math.floor(windowHeight * 0.21));
-    const clampedH = Math.max(114, Math.min(maxHeightForRows, Math.round(clampedW * 2.85)));
+        : rowList.length === 2
+          ? Math.min(156, Math.floor(windowHeight * 0.21))
+          : Math.min(122, Math.floor(windowHeight * 0.145));
+    const clampedH = Math.max(92, Math.min(maxHeightForRows, Math.round(clampedW * 2.85)));
     return {
       rows: rowList,
       tubeWidth: clampedW,
@@ -183,6 +207,37 @@ export function GameScreen({
       gap: computedGap,
     };
   }, [tubes.length, boardMaxWidth, windowHeight]);
+
+  // Board geometry for the pour overlay (deterministic, no measuring).
+  const tubeTotalH = tubeHeight + 52;
+  const boardW = Math.max(...rows.map((r) => r.length)) * (tubeWidth + gap) - gap;
+  const boardH = rows.length * tubeTotalH + (rows.length - 1) * 12;
+  const tubePos = (idx: number) => {
+    for (let r = 0; r < rows.length; r++) {
+      const c = rows[r].indexOf(idx);
+      if (c >= 0) {
+        const rowW = rows[r].length * (tubeWidth + gap) - gap;
+        return {
+          x: (boardW - rowW) / 2 + c * (tubeWidth + gap),
+          y: r * (tubeTotalH + 12),
+        };
+      }
+    }
+    return { x: 0, y: 0 };
+  };
+
+  const pourProgress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!pouring) return;
+    pourProgress.setValue(0);
+    const anim = Animated.timing(pourProgress, {
+      toValue: 1,
+      duration: 600,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [pouring, pourProgress]);
 
   const diffColor =
     levelConfig.difficulty === 'easy'
@@ -248,6 +303,16 @@ export function GameScreen({
                   <Text style={[styles.diffText, { color: '#FFFFFF' }]}>? HIDDEN</Text>
                 </View>
               )}
+              {levelConfig.special === 'vine' && (
+                <View style={[styles.diffDot, { backgroundColor: '#2FA85C' }]}>
+                  <Text style={[styles.diffText, { color: '#FFFFFF' }]}>VINE</Text>
+                </View>
+              )}
+              {renderStyle === 'balls' && (
+                <View style={[styles.diffDot, { backgroundColor: theme.accent }]}>
+                  <Text style={[styles.diffText, { color: '#FFFFFF' }]}>BALLS</Text>
+                </View>
+              )}
               {levelConfig.isDaily && (
                 <View style={[styles.diffDot, { backgroundColor: theme.warning }]}>
                   <Text style={styles.diffText}>+100 COINS</Text>
@@ -270,6 +335,15 @@ export function GameScreen({
             <Text style={[styles.coinText, { color: theme.textPrimary }]}>{coins}</Text>
           </Pressable>
         </View>
+
+        {/* Star progress vs par */}
+        <StarProgressBar
+          theme={theme}
+          moves={moves}
+          par={levelConfig.parMoves}
+          sorted={completedCount}
+          total={levelConfig.colorCount}
+        />
 
         {/* Status / Deadlock toast */}
         <View style={styles.statusArea}>
@@ -313,6 +387,7 @@ export function GameScreen({
 
         {/* Play Board */}
         <View style={styles.boardArea}>
+         <View style={{ width: boardW, height: boardH }}>
           {rows.map((rowIndices, rowIdx) => (
             <View
               key={rowIdx}
@@ -334,12 +409,34 @@ export function GameScreen({
                   shakeTrigger={shakeMap[idx] ?? 0}
                   colorblindMode={colorblindMode}
                   hiddenMode={levelConfig.special === 'hidden'}
-                  disabled={!!winSummary}
+                  renderStyle={renderStyle}
+                  vessel={vessel}
+                  vine={levelConfig.special === 'vine' && levelConfig.vineTubeIndex === idx}
+                  vineLocked={vineLockedIndex === idx}
+                  ghost={pouring?.from === idx}
+                  disabled={!!winSummary || !!pouring}
                   onPress={() => onTubePress(idx)}
                 />
               ))}
             </View>
           ))}
+          {pouring && (
+            <PourOverlay
+              key={pouring.id}
+              pouring={pouring}
+              progress={pourProgress}
+              fromPos={tubePos(pouring.from)}
+              toPos={tubePos(pouring.to)}
+              tubeWidth={tubeWidth}
+              tubeHeight={tubeHeight}
+              theme={theme}
+              colorblindMode={colorblindMode}
+              hiddenMode={levelConfig.special === 'hidden'}
+              renderStyle={renderStyle}
+              vessel={vessel}
+            />
+          )}
+         </View>
         </View>
 
         {/* Action Toolbar */}
@@ -347,7 +444,7 @@ export function GameScreen({
           {/* Undo */}
           <Pressable
             onPress={onUndo}
-            disabled={!canUndo || !!winSummary}
+            disabled={!canUndo || !!winSummary || !!pouring}
             style={({ pressed }) => [
               styles.toolBtn,
               {
@@ -374,7 +471,7 @@ export function GameScreen({
           {/* Hint */}
           <Pressable
             onPress={onHint}
-            disabled={!!winSummary}
+            disabled={!!winSummary || !!pouring}
             style={({ pressed }) => [
               styles.toolBtn,
               {
@@ -401,7 +498,7 @@ export function GameScreen({
           {/* Extra Tube */}
           <Pressable
             onPress={onAddExtraTube}
-            disabled={!extraTubeAvailable || !!winSummary}
+            disabled={!extraTubeAvailable || !!winSummary || !!pouring}
             style={({ pressed }) => [
               styles.toolBtn,
               {
@@ -428,7 +525,7 @@ export function GameScreen({
           {/* Restart */}
           <Pressable
             onPress={onRestart}
-            disabled={!!winSummary}
+            disabled={!!winSummary || !!pouring}
             style={({ pressed }) => [
               styles.toolBtn,
               {
@@ -465,6 +562,7 @@ export function GameScreen({
               },
             ]}
           >
+            <Mascot theme={theme} size={64} happy={!!winSummary} />
             <Text style={[styles.winEyebrow, { color: theme.success }]}>
               {levelConfig.isDaily
                 ? 'DAILY CHALLENGE COMPLETE'
@@ -565,6 +663,177 @@ export function GameScreen({
   );
 }
 
+function StarProgressBar({
+  theme,
+  moves,
+  par,
+  sorted,
+  total,
+}: {
+  theme: GameTheme;
+  moves: number;
+  par: number;
+  sorted: number;
+  total: number;
+}) {
+  // Fill blends sorted progress with staying near par; stars light up at
+  // the 1/2/3-star thresholds from calculateStars.
+  const sortedFrac = total > 0 ? sorted / total : 0;
+  const parFrac = Math.max(0, 1 - Math.max(0, moves - par) / Math.max(1, par));
+  const fill = Math.min(1, sortedFrac * 0.75 + parFrac * 0.25 * (sortedFrac > 0 ? 1 : 0.4));
+  const twoStarLimit = Math.ceil(par * 1.45) + 2;
+  const starsLit = moves <= par ? 3 : moves <= twoStarLimit ? 2 : 1;
+  const anim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(anim, { toValue: fill, duration: 380, useNativeDriver: false }).start();
+  }, [fill, anim]);
+  return (
+    <View style={styles.starBarWrap}>
+      <View
+        style={[
+          styles.starBarTrack,
+          { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+        ]}
+      >
+        <Animated.View
+          style={{
+            height: '100%',
+            borderRadius: 99,
+            backgroundColor: '#FFC94D',
+            width: anim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+          }}
+        />
+      </View>
+      <View style={styles.starBarStars}>
+        {[1, 2, 3].map((s) => (
+          <Ionicons
+            key={s}
+            name={s <= starsLit ? 'star' : 'star-outline'}
+            size={15}
+            color={s <= starsLit ? '#FFD166' : theme.textMuted}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function PourOverlay({
+  pouring,
+  progress,
+  fromPos,
+  toPos,
+  tubeWidth,
+  tubeHeight,
+  theme,
+  colorblindMode,
+  hiddenMode,
+  renderStyle,
+  vessel,
+}: {
+  pouring: PourAnimation;
+  progress: Animated.Value;
+  fromPos: { x: number; y: number };
+  toPos: { x: number; y: number };
+  tubeWidth: number;
+  tubeHeight: number;
+  theme: GameTheme;
+  colorblindMode: boolean;
+  hiddenMode: boolean;
+  renderStyle: 'liquid' | 'balls';
+  vessel: VesselShape;
+}) {
+  const dir = toPos.x >= fromPos.x ? 1 : -1;
+  // Hover above the target mouth, offset back toward the source side.
+  const hoverX = toPos.x - dir * tubeWidth * 0.62;
+  const hoverY = toPos.y - tubeHeight * 0.66;
+  const spec = LIQUID_COLORS[pouring.color];
+  const streamTop = hoverY + tubeHeight * 0.52;
+  const streamBottom = toPos.y + 30;
+  const streamH = Math.max(10, streamBottom - streamTop);
+  const streamX = toPos.x + tubeWidth / 2 - 3;
+
+  const translateX = progress.interpolate({
+    inputRange: [0, 0.32, 0.78, 1],
+    outputRange: [fromPos.x, hoverX, hoverX, fromPos.x],
+  });
+  const translateY = progress.interpolate({
+    inputRange: [0, 0.32, 0.78, 1],
+    outputRange: [fromPos.y - 14, hoverY, hoverY, fromPos.y],
+  });
+  const rotate = progress.interpolate({
+    inputRange: [0, 0.32, 0.45, 0.72, 0.88, 1],
+    outputRange: ['0deg', `${dir * 38}deg`, `${dir * 108}deg`, `${dir * 108}deg`, `${dir * 20}deg`, '0deg'],
+  });
+  const streamOpacity = progress.interpolate({
+    inputRange: [0, 0.42, 0.5, 0.72, 0.8, 1],
+    outputRange: [0, 0, 1, 1, 0, 0],
+  });
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {/* Liquid stream / falling balls from tilted mouth to target */}
+      {renderStyle === 'liquid' ? (
+        <Animated.View
+          style={{
+            position: 'absolute',
+            left: streamX,
+            top: streamTop,
+            width: 6,
+            height: streamH,
+            borderRadius: 3,
+            backgroundColor: spec.main,
+            opacity: streamOpacity,
+            shadowColor: spec.main,
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: 0.7,
+            shadowRadius: 5,
+          }}
+        />
+      ) : (
+        [0, 1, 2].map((i) => (
+          <Animated.View
+            key={i}
+            style={{
+              position: 'absolute',
+              left: streamX - 4,
+              top: streamTop + (streamH / 3) * i,
+              width: 13,
+              height: 13,
+              borderRadius: 7,
+              backgroundColor: spec.main,
+              opacity: streamOpacity,
+            }}
+          />
+        ))
+      )}
+      <Animated.View
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          zIndex: 20,
+          transform: [{ translateX }, { translateY }, { rotate }],
+        }}
+      >
+        <GlassTube
+          tube={pouring.sourceTube}
+          width={tubeWidth}
+          height={tubeHeight}
+          theme={theme}
+          isSelected
+          colorblindMode={colorblindMode}
+          hiddenMode={hiddenMode}
+          renderStyle={renderStyle}
+          vessel={vessel}
+          disabled
+          onPress={() => {}}
+        />
+      </Animated.View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
@@ -634,6 +903,24 @@ const styles = StyleSheet.create({
   coinText: {
     fontSize: 14,
     fontWeight: '800',
+  },
+  starBarWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
+    paddingHorizontal: 4,
+  },
+  starBarTrack: {
+    flex: 1,
+    height: 10,
+    borderRadius: 99,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  starBarStars: {
+    flexDirection: 'row',
+    gap: 2,
   },
   statusArea: {
     minHeight: 38,

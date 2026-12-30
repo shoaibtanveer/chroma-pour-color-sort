@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { RewardedAdModal } from './src/components/RewardedAdModal';
+import { Scenery } from './src/components/Scenery';
+import { VESSELS } from './src/constants/vessels';
 import { ECONOMY } from './src/constants/ads';
 import { THEMES } from './src/constants/themes';
 import { getBestHintMove, type HintMove } from './src/engine/hintSolver';
@@ -13,6 +15,7 @@ import {
   applyPour,
   calculateStars,
   cloneTubes,
+  countCompletedTubes,
   isSolved,
   undoMove,
 } from './src/engine/puzzleEngine';
@@ -24,8 +27,9 @@ import type {
   ScreenName,
   ThemeId,
   Tube,
+  VesselShape,
 } from './src/engine/types';
-import { GameScreen, type WinSummary } from './src/screens/GameScreen';
+import { GameScreen, type PourAnimation, type WinSummary } from './src/screens/GameScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LevelsScreen } from './src/screens/LevelsScreen';
 import { SettingsModal } from './src/screens/SettingsModal';
@@ -107,6 +111,10 @@ export default function App() {
   const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [achievementToast, setAchievementToast] = useState<string | null>(null);
+  const [pouring, setPouring] = useState<PourAnimation | null>(null);
+  const [vineUnlocked, setVineUnlocked] = useState(false);
+  const pourTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pourIdRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Rewarded ad preview modal
@@ -128,7 +136,8 @@ export default function App() {
       const loaded = await loadPersistedState();
       if (!mounted) return;
       setState(loaded);
-      const initialCfg = generateLevel(loaded.currentLevel);
+      setGameMode(loaded.selectedMode);
+      const initialCfg = generateLevel(loaded.currentLevel, loaded.selectedMode);
       setLevelConfig(initialCfg);
       setTubes(cloneTubes(initialCfg.tubes));
       setHydrated(true);
@@ -148,6 +157,9 @@ export default function App() {
   }, []);
 
   const loadBoard = useCallback((cfg: LevelConfig) => {
+      if (pourTimerRef.current) clearTimeout(pourTimerRef.current);
+      setPouring(null);
+      setVineUnlocked(false);
       setLevelConfig(cfg);
       setTubes(cloneTubes(cfg.tubes));
       setHistory([]);
@@ -271,9 +283,25 @@ export default function App() {
     ]
   );
 
+  const vineLockedIndex =
+    levelConfig.special === 'vine' &&
+    levelConfig.vineTubeIndex !== undefined &&
+    !vineUnlocked
+      ? levelConfig.vineTubeIndex
+      : -1;
+
   const handleTubePress = useCallback(
     (index: number) => {
-      if (winSummary) return;
+      if (winSummary || pouring) return;
+
+      // Vine bottle is locked until any tube is completed.
+      if (index === vineLockedIndex) {
+        triggerShake(index);
+        playErrorSound(state.soundEnabled);
+        void triggerErrorHaptic(state.hapticsEnabled);
+        flashBanner('Vine bottle locked — complete a tube to free it!');
+        return;
+      }
 
       // Nothing selected yet
       if (selectedTube === null) {
@@ -311,32 +339,58 @@ export default function App() {
       }
 
       const nextMoves = moves + 1;
-      setTubes(result.nextTubes);
-      setHistory((prev) => [...prev, result.move]);
+      const fromIndex = selectedTube;
       setSelectedTube(null);
-      setMoves(nextMoves);
       setHint(null);
-
-      if (result.completedTarget) {
-        playTubeCompleteSound(state.soundEnabled);
-        void triggerCompleteTubeHaptic(state.hapticsEnabled);
-      } else {
-        playPourSound(state.soundEnabled, result.move.count);
-        void triggerPourHaptic(state.hapticsEnabled);
-      }
-
-      if (isSolved(result.nextTubes)) {
-        handleWin(nextMoves);
-      }
+      // Animate the bottle over the target with a liquid stream, then
+      // commit the pour as the stream lands. Input locks meanwhile.
+      pourIdRef.current += 1;
+      setPouring({
+        id: pourIdRef.current,
+        from: fromIndex,
+        to: index,
+        color: result.move.color,
+        sourceTube: [...tubes[fromIndex]],
+      });
+      playPourSound(state.soundEnabled, result.move.count);
+      void triggerPourHaptic(state.hapticsEnabled);
+      if (pourTimerRef.current) clearTimeout(pourTimerRef.current);
+      pourTimerRef.current = setTimeout(() => {
+        setTubes(result.nextTubes);
+        setHistory((prev) => [...prev, result.move]);
+        setMoves(nextMoves);
+        if (result.completedTarget) {
+          playTubeCompleteSound(state.soundEnabled);
+          void triggerCompleteTubeHaptic(state.hapticsEnabled);
+        }
+        if (
+          levelConfig.special === 'vine' &&
+          !vineUnlocked &&
+          countCompletedTubes(result.nextTubes) >= 1
+        ) {
+          setVineUnlocked(true);
+          flashBanner('Vine bottle freed!');
+          playCoinSound(state.soundEnabled);
+        }
+        if (isSolved(result.nextTubes)) {
+          handleWin(nextMoves);
+        }
+        pourTimerRef.current = setTimeout(() => setPouring(null), 170);
+      }, 440);
     },
     [
+      flashBanner,
       handleWin,
+      levelConfig.special,
       moves,
+      pouring,
       selectedTube,
       state.hapticsEnabled,
       state.soundEnabled,
       triggerShake,
       tubes,
+      vineLockedIndex,
+      vineUnlocked,
       winSummary,
     ]
   );
@@ -356,7 +410,7 @@ export default function App() {
   }, [state.hapticsEnabled, state.soundEnabled]);
 
   const handleUndo = useCallback(() => {
-    if (history.length === 0 || winSummary) return;
+    if (history.length === 0 || winSummary || pouring) return;
     if (freeUndosLeft > 0) {
       setFreeUndosLeft((n) => n - 1);
       executeUndo();
@@ -370,10 +424,10 @@ export default function App() {
         flashBanner('Unlocked +3 Undos!');
       },
     });
-  }, [executeUndo, flashBanner, freeUndosLeft, history.length, winSummary]);
+  }, [executeUndo, flashBanner, freeUndosLeft, history.length, pouring, winSummary]);
 
   const revealHint = useCallback(() => {
-    const move = getBestHintMove(tubes);
+    const move = getBestHintMove(tubes, vineLockedIndex);
     if (!move) {
       flashBanner('Try Undo or add an Extra Tube!');
       return;
@@ -382,10 +436,10 @@ export default function App() {
     setSelectedTube(move.from);
     playSelectSound(state.soundEnabled);
     flashBanner('Pour from highlighted tube to target');
-  }, [flashBanner, state.soundEnabled, tubes]);
+  }, [flashBanner, state.soundEnabled, tubes, vineLockedIndex]);
 
   const handleHint = useCallback(() => {
-    if (winSummary) return;
+    if (winSummary || pouring) return;
     if (freeHintsLeft > 0) {
       setFreeHintsLeft((n) => n - 1);
       revealHint();
@@ -397,10 +451,10 @@ export default function App() {
         revealHint();
       },
     });
-  }, [freeHintsLeft, revealHint, winSummary]);
+  }, [freeHintsLeft, pouring, revealHint, winSummary]);
 
   const handleAddExtraTube = useCallback(() => {
-    if (extraTubesAdded >= ECONOMY.MAX_EXTRA_TUBES || winSummary) return;
+    if (extraTubesAdded >= ECONOMY.MAX_EXTRA_TUBES || winSummary || pouring) return;
     setPendingReward({
       label: '+1 Extra Empty Tube',
       onClaim: () => {
@@ -411,7 +465,7 @@ export default function App() {
         flashBanner('Extra empty tube added!');
       },
     });
-  }, [extraTubesAdded, flashBanner, state.soundEnabled, winSummary]);
+  }, [extraTubesAdded, flashBanner, pouring, state.soundEnabled, winSummary]);
 
   const handleOpenShop = useCallback(() => {
     setReturnScreen(screen);
@@ -468,6 +522,32 @@ export default function App() {
     [persistUpdate, state.coins, state.soundEnabled, state.unlockedThemes]
   );
 
+  const handleSelectOrUnlockVessel = useCallback(
+    (vesselId: VesselShape) => {
+      if (state.unlockedVessels.includes(vesselId)) {
+        persistUpdate((prev) => ({ ...prev, selectedVessel: vesselId }));
+        playSelectSound(state.soundEnabled);
+        return;
+      }
+      const target = VESSELS.find((v) => v.id === vesselId);
+      if (!target) return;
+      if (state.coins < target.cost) {
+        const msg = `You need ${target.cost - state.coins} more coins to unlock ${target.name}.`;
+        if (Platform.OS === 'web') window.alert(msg);
+        else Alert.alert('Not enough coins', msg);
+        return;
+      }
+      persistUpdate((prev) => ({
+        ...prev,
+        coins: prev.coins - target.cost,
+        unlockedVessels: [...prev.unlockedVessels, vesselId],
+        selectedVessel: vesselId,
+      }));
+      playCoinSound(state.soundEnabled);
+    },
+    [persistUpdate, state.coins, state.soundEnabled, state.unlockedVessels]
+  );
+
   const handleResetProgress = useCallback(() => {
     const runReset = async () => {
       await clearPersistedState();
@@ -504,6 +584,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <LinearGradient colors={theme.bgGradient} style={styles.root}>
+        <Scenery theme={theme} />
         <StatusBar style={theme.isDark ? 'light' : 'dark'} />
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
           {screen === 'home' && (
@@ -516,6 +597,7 @@ export default function App() {
                 playSelectSound(state.soundEnabled);
                 void triggerSelectHaptic(state.hapticsEnabled);
                 setGameMode(mode);
+                persistUpdate((prev) => ({ ...prev, selectedMode: mode }));
               }}
               onPlay={() => {
                 playSelectSound(state.soundEnabled);
@@ -554,6 +636,10 @@ export default function App() {
               colorblindMode={state.colorblindMode}
               winSummary={winSummary}
               statusBanner={statusBanner}
+              pouring={pouring}
+              vineLockedIndex={vineLockedIndex}
+              renderStyle={gameMode === 'balls' ? 'balls' : 'liquid'}
+              vessel={state.selectedVessel}
               onTubePress={handleTubePress}
               onUndo={handleUndo}
               onHint={handleHint}
@@ -588,6 +674,7 @@ export default function App() {
               onWatchCoinsAd={handleWatchCoinsAd}
               onToggleRemoveAds={handleToggleRemoveAds}
               onSelectOrUnlockTheme={handleSelectOrUnlockTheme}
+              onSelectOrUnlockVessel={handleSelectOrUnlockVessel}
             />
             </ScreenTransition>
           )}

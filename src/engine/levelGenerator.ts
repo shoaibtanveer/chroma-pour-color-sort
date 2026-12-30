@@ -63,10 +63,18 @@ function getLevelParams(level: number): {
   if (level <= 28) {
     return { colorCount: 9, emptyTubes: 1, scrambleSteps: 92, difficulty: 'expert' };
   }
+  if (level <= 40) {
+    return { colorCount: 10, emptyTubes: 1, scrambleSteps: 110, difficulty: 'expert' };
+  }
+  if (level <= 55) {
+    // Bigger boards: 11 colours = 12 tubes in three rows.
+    return { colorCount: 11, emptyTubes: 1, scrambleSteps: 128, difficulty: 'expert' };
+  }
+  // Endgame boards: 12 colours = 13 tubes (14 in Relax with 2 spares).
   return {
-    colorCount: 10,
+    colorCount: 12,
     emptyTubes: 1,
-    scrambleSteps: 105 + Math.min(40, level - 28),
+    scrambleSteps: 145 + Math.min(35, level - 55),
     difficulty: 'expert',
   };
 }
@@ -212,7 +220,48 @@ function getHandcraftedLevel(level: number): LevelConfig | null {
  * underlying board is generated exactly like a normal level, so it stays
  * guaranteed solvable — only the information shown to the player changes. */
 export function getSpecialKind(level: number): SpecialKind | undefined {
-  return level >= 10 && level % 5 === 0 ? 'hidden' : undefined;
+  if (level >= 10 && level % 5 === 0) return 'hidden';
+  // Vine bottle: every 7th level from level 14 (hidden levels take priority).
+  if (level >= 14 && level % 7 === 0) return 'vine';
+  return undefined;
+}
+
+/** Picks the vine-locked tube: a full, mixed tube (never an empty/spare tube,
+ * so the player always has room to manoeuvre before it unlocks). */
+export function pickVineTubeIndex(tubes: Tube[]): number {
+  let best = -1;
+  let bestDistinct = 1;
+  for (let i = 0; i < tubes.length; i++) {
+    if (tubes[i].length !== TUBE_CAPACITY) continue;
+    const distinct = new Set(tubes[i]).size;
+    if (distinct > bestDistinct) {
+      bestDistinct = distinct;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** True when a solver path completes some tube before ever touching the
+ * vine-locked tube — i.e. the player can always unlock it. */
+function pathUnlocksVine(
+  tubes: Tube[],
+  path: Array<{ from: number; to: number }>,
+  vineIndex: number
+): boolean {
+  let board = cloneTubes(tubes);
+  for (const move of path) {
+    if (move.from === vineIndex || move.to === vineIndex) return false;
+    const next = board.map((t) => [...t]);
+    const color = next[move.from][next[move.from].length - 1];
+    let run = 0;
+    for (let i = next[move.from].length - 1; i >= 0 && next[move.from][i] === color; i--) run++;
+    const count = Math.min(run, TUBE_CAPACITY - next[move.to].length);
+    for (let i = 0; i < count; i++) next[move.to].push(next[move.from].pop()!);
+    board = next;
+    if (board.some((t, i) => i !== vineIndex && isTubeComplete(t))) return true;
+  }
+  return false;
 }
 
 export function generateLevel(
@@ -233,7 +282,7 @@ export function generateLevel(
   // Game modes: Challenge adds a colour and removes the spare tube;
   // Relax keeps two empty tubes at every level for a calm game.
   const colorCount =
-    mode === 'challenge' ? Math.min(10, base.colorCount + 1) : base.colorCount;
+    mode === 'challenge' ? Math.min(12, base.colorCount + 1) : base.colorCount;
   const emptyTubes =
     mode === 'challenge' ? 1 : mode === 'relax' ? 2 : base.emptyTubes;
   const scrambleSteps =
@@ -248,11 +297,18 @@ export function generateLevel(
   // whose shortest solution (from the hint solver) is longest. Boards that
   // collapse in a handful of pours are rejected, so levels stay challenging
   // even though every board is guaranteed solvable by construction.
+  const special = getSpecialKind(safeLevel);
   const targetSolutionLength = Math.round(colorCount * 2.4);
+  // Cap solver effort on the biggest boards so generation stays snappy;
+  // boards are solvable by construction regardless of solver success.
+  const maxAttempts = colorCount >= 11 ? 14 : 40;
+  const solverNodes = colorCount >= 11 ? 9000 : 20000;
   let tubes: Tube[] = [];
   let bestSolutionLength = -1;
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const modeSeed = mode === 'challenge' ? 424243 : mode === 'relax' ? 987654 : 1337;
+  let vineTubeIndex: number | undefined;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const modeSeed =
+      mode === 'challenge' ? 424243 : mode === 'relax' ? 987654 : mode === 'balls' ? 555001 : 1337;
     const rng = createSeededRng(safeLevel * 7919 + attempt * 104729 + modeSeed + seedSalt);
     const chosenColors = shuffleArray(COLOR_ORDER, rng).slice(0, colorCount);
     const candidate = scrambleByReversePours(
@@ -266,14 +322,40 @@ export function generateLevel(
       continue;
     }
 
-    const solution = findSolutionPath(candidate, 20000);
+    const solution = findSolutionPath(candidate, solverNodes);
     const solutionLength = solution ? solution.length : 0;
-    if (solutionLength > bestSolutionLength) {
+
+    // Vine levels: only accept a board where the solver completes a tube
+    // before touching the locked bottle, so unlocking is always possible.
+    let candidateVine: number | undefined;
+    if (special === 'vine') {
+      const idx = pickVineTubeIndex(candidate);
+      const hasSpare = candidate.some((t, i) => i !== idx && t.length === 0);
+      if (idx < 0 || !hasSpare || !solution || !pathUnlocksVine(candidate, solution, idx)) {
+        continue;
+      }
+      candidateVine = idx;
+    }
+
+    if (solutionLength > bestSolutionLength || tubes.length === 0) {
       bestSolutionLength = solutionLength;
       tubes = candidate;
+      vineTubeIndex = candidateVine;
     }
     if (bestSolutionLength >= targetSolutionLength) {
       break;
+    }
+  }
+
+  if (tubes.length === 0) {
+    // Extremely defensive fallback (e.g. vine acceptance never met):
+    // one plain scrambled board, still solvable by construction.
+    const rng = createSeededRng(safeLevel * 7919 + 999331 + seedSalt);
+    const chosenColors = shuffleArray(COLOR_ORDER, rng).slice(0, colorCount);
+    tubes = scrambleByReversePours(chosenColors, emptyTubes, scrambleSteps, rng);
+    if (special === 'vine') {
+      const idx = pickVineTubeIndex(tubes);
+      vineTubeIndex = idx >= 0 ? idx : undefined;
     }
   }
 
@@ -290,7 +372,8 @@ export function generateLevel(
     emptyTubes,
     parMoves,
     difficulty,
-    special: getSpecialKind(safeLevel),
+    special,
+    vineTubeIndex: special === 'vine' ? vineTubeIndex : undefined,
   };
 }
 
@@ -306,6 +389,7 @@ export function generateDailyLevel(dateKey: string): LevelConfig {
   return {
     ...cfg,
     special: undefined,
+    vineTubeIndex: undefined,
     isDaily: true,
     dailyDate: dateKey,
   };

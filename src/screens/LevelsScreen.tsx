@@ -95,6 +95,11 @@ export function LevelsScreen({
                         ? HIDDEN
                       </Text>
                     )}
+                    {getSpecialKind(lvl) === 'vine' && (
+                      <Text style={[styles.specialTag, { color: isCurrent ? theme.accentText : '#2FA85C' }]}>
+                        VINE
+                      </Text>
+                    )}
                     <View style={styles.miniStars}>
                       {[1, 2, 3].map((s) => (
                         <Ionicons

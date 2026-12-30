@@ -4,6 +4,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdBanner } from '../components/AdBanner';
 import { GlassTube } from '../components/GlassTube';
+import { Mascot } from '../components/Mascot';
 import type { GameMode, GameTheme, PersistedState, Tube } from '../engine/types';
 
 interface HomeScreenProps {
@@ -23,6 +24,7 @@ const MODES: Array<{ id: GameMode; label: string; blurb: string; icon: string }>
   { id: 'classic', label: 'Classic', blurb: 'The normal game', icon: 'flask' },
   { id: 'challenge', label: 'Challenge', blurb: 'More colours, 1 spare tube', icon: 'flame' },
   { id: 'relax', label: 'Relax', blurb: 'Calm, 2 spare tubes', icon: 'leaf' },
+  { id: 'balls', label: 'Balls', blurb: 'Glossy balls instead of liquid', icon: 'color-fill' },
 ];
 
 const HERO_TUBES: Tube[] = [
@@ -95,6 +97,7 @@ export function HomeScreen({
               COLOR SORT PUZZLE
             </Text>
           </View>
+          <Mascot theme={theme} size={62} />
           <Text style={[styles.title, { color: theme.textPrimary }]}>Chroma Pour</Text>
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
             Sort every vial to match. Calm, tactile, and endlessly solvable.
@@ -121,6 +124,8 @@ export function HomeScreen({
                 theme={theme}
                 isSelected={idx === 2}
                 colorblindMode={state.colorblindMode}
+                renderStyle={gameMode === 'balls' ? 'balls' : 'liquid'}
+                vessel={state.selectedVessel}
                 onPress={() => {}}
               />
             ))}
@@ -325,6 +330,8 @@ export function HomeScreen({
             the same colour or into an empty tube. Sort every tube into a
             single colour to win. Every 5th level from level 10 is a Hidden
             Colours level — layers below the top show as ? until exposed.
+            Every 7th level from level 14 has a Vine bottle, locked until
+            you complete any one tube.
           </Text>
         </View>
       </ScrollView>
@@ -445,10 +452,12 @@ const styles = StyleSheet.create({
   },
   modeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   modeCard: {
-    flex: 1,
+    flexBasis: '47%',
+    flexGrow: 1,
     borderRadius: 18,
     borderWidth: 1,
     paddingVertical: 14,
