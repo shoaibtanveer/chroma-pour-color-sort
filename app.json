@@ -26,6 +26,15 @@
     "web": {
       "favicon": "./assets/favicon.png",
       "bundler": "metro"
+    },
+    "owner": "shoaibtanveer",
+    "extra": {
+      "eas": {
+        "projectId": "9198597c-e3d4-45c2-a632-b1c6146421ef"
+      }
+    },
+    "updates": {
+      "url": "https://u.expo.dev/9198597c-e3d4-45c2-a632-b1c6146421ef"
     }
   }
 }
