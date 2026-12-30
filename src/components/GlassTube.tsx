@@ -38,6 +38,10 @@ interface GlassTubeProps {
   staticPose?: boolean;
   /** Selected-style border/glow without the selection animation. */
   highlight?: boolean;
+  /** Pour-clone tilt (0..1) + direction: liquid counter-rotates inside the
+   *  bottle clip so its surface stays roughly horizontal and pools
+   *  toward the mouth instead of rotating like solid blocks. */
+  liquidTilt?: { progress: Animated.Value; dir: number };
   /** Gradually drain the top `count` layers as progress goes 0 -> 1. */
   drain?: { count: number; progress: Animated.Value };
   /** Gradually fill `count` layers of `color` as progress goes 0 -> 1. */
@@ -64,6 +68,7 @@ export function GlassTube({
   ghost = false,
   staticPose = false,
   highlight = false,
+  liquidTilt,
   drain,
   incoming,
   disabled = false,
@@ -234,7 +239,7 @@ export function GlassTube({
         ]}
       >
         {/* Hint badge above tube */}
-        {(isHintSource || isHintTarget) && (
+        {!ghost && (isHintSource || isHintTarget) && (
           <Animated.View
             style={[
               styles.hintPill,
@@ -257,14 +262,14 @@ export function GlassTube({
         )}
 
         {/* Completion star cap */}
-        {complete && topColorSpec && (
+        {!ghost && complete && topColorSpec && (
           <View style={[styles.completeCap, { backgroundColor: theme.success }]}>
             <Text style={styles.completeCapText}>✓</Text>
           </View>
         )}
 
         {/* Sparkle burst when the tube completes */}
-        {complete &&
+        {!ghost && complete &&
           SPARKLES.map((sp, i) => (
             <Animated.View
               key={i}
@@ -302,8 +307,32 @@ export function GlassTube({
             />
           ))}
 
-        {/* Vessel (hidden while the pour clone shows it; shadow remains) */}
-        <View style={{ alignItems: 'center', opacity: ghost ? 0 : 1 }}>
+        {/* Ghost placeholder: while the pour clone shows this bottle, the
+            original is NOT rendered at all (display:none) — only a faint
+            dashed outline marks its home slot, so no duplicate bottle. */}
+        {ghost && (
+          <View
+            pointerEvents="none"
+            style={{
+              width,
+              height: height + geo.neckH + 4,
+              borderWidth: 1.5,
+              borderStyle: 'dashed',
+              borderColor: theme.tubeBorder,
+              borderTopLeftRadius: geo.topR,
+              borderTopRightRadius: geo.topR,
+              borderBottomLeftRadius: bottomRadius,
+              borderBottomRightRadius: bottomRadius,
+              opacity: 0.3,
+            }}
+          />
+        )}
+        <View
+          style={{
+            alignItems: 'center',
+            display: ghost ? 'none' : 'flex',
+          }}
+        >
         {/* Bottle neck + rim */}
         <View
           style={[
@@ -352,13 +381,44 @@ export function GlassTube({
             },
           ]}
         >
-          {/* Liquid stack (bottom to top) */}
-          <View
+          {/* Liquid stack (bottom to top). While the pour clone tilts, the
+              stack counter-rotates (scaled up to stay clipped full) so the
+              liquid surface reads as level and shifts toward the mouth. */}
+          <Animated.View
             style={[
               styles.liquidContainer,
               {
                 paddingHorizontal: innerPadding - 2,
                 paddingBottom: 2,
+                transform:
+                  liquidTilt && renderStyle === 'liquid'
+                    ? [
+                        {
+                          rotate: liquidTilt.progress.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: ['0deg', `${-liquidTilt.dir * 52}deg`],
+                          }),
+                        },
+                        {
+                          scale: liquidTilt.progress.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [1, 1.55],
+                          }),
+                        },
+                        {
+                          translateX: liquidTilt.progress.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0, liquidTilt.dir * width * 0.22],
+                          }),
+                        },
+                        {
+                          translateY: liquidTilt.progress.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0, -height * 0.1],
+                          }),
+                        },
+                      ]
+                    : undefined,
               },
             ]}
           >
@@ -620,7 +680,7 @@ export function GlassTube({
                   </View>
                 );
               })}
-          </View>
+          </Animated.View>
 
           {/* Glass specular vertical highlight */}
           <View
