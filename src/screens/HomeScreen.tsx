@@ -107,7 +107,7 @@ export function HomeScreen({
                 theme={theme}
                 isSelected={idx === 2}
                 colorblindMode={state.colorblindMode}
-                onPress={onPlay}
+                onPress={() => {}}
               />
             ))}
           </View>
@@ -213,6 +213,23 @@ export function HomeScreen({
               {state.adsRemoved ? 'Themes' : 'Shop & Ads'}
             </Text>
           </Pressable>
+        </View>
+
+        {/* How to play */}
+        <View
+          style={[
+            styles.howCard,
+            { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+          ]}
+        >
+          <Text style={[styles.howTitle, { color: theme.textPrimary }]}>
+            How to play
+          </Text>
+          <Text style={[styles.howText, { color: theme.textSecondary }]}>
+            Tap a tube, then tap another tube to pour. You can only pour onto
+            the same colour or into an empty tube. Sort every tube into a
+            single colour to win.
+          </Text>
         </View>
       </ScrollView>
 
@@ -329,6 +346,21 @@ const styles = StyleSheet.create({
   statLabel: {
     fontSize: 11,
     fontWeight: '600',
+  },
+  howCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 6,
+  },
+  howTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  howText: {
+    fontSize: 13,
+    lineHeight: 19,
   },
   playPressable: {
     width: '100%',
