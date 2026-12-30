@@ -42,17 +42,52 @@ export function GlassTube({
   const shakeAnim = useRef(new Animated.Value(0)).current;
   const popAnim = useRef(new Animated.Value(1)).current;
   const hintPulse = useRef(new Animated.Value(0)).current;
+  const tiltAnim = useRef(new Animated.Value(0)).current;
+  const settleAnim = useRef(new Animated.Value(1)).current;
+  const sparkleAnim = useRef(new Animated.Value(0)).current;
   const complete = isTubeComplete(tube);
   const prevComplete = useRef(complete);
+  const prevLength = useRef(tube.length);
 
   useEffect(() => {
-    Animated.spring(liftAnim, {
-      toValue: isSelected ? -18 : 0,
-      friction: 6,
-      tension: 120,
-      useNativeDriver: true,
-    }).start();
-  }, [isSelected, liftAnim]);
+    Animated.parallel([
+      Animated.spring(liftAnim, {
+        toValue: isSelected ? -22 : 0,
+        friction: 5,
+        tension: 140,
+        useNativeDriver: true,
+      }),
+      Animated.spring(tiltAnim, {
+        toValue: isSelected ? 1 : 0,
+        friction: 5,
+        tension: 140,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [isSelected, liftAnim, tiltAnim]);
+
+  // Satisfying settle bounce when liquid lands in this tube (pour target),
+  // and a gentle dip when liquid leaves it (pour source).
+  useEffect(() => {
+    if (tube.length > prevLength.current) {
+      settleAnim.setValue(0.94);
+      Animated.spring(settleAnim, {
+        toValue: 1,
+        friction: 3.5,
+        tension: 220,
+        useNativeDriver: true,
+      }).start();
+    } else if (tube.length < prevLength.current) {
+      settleAnim.setValue(1.03);
+      Animated.spring(settleAnim, {
+        toValue: 1,
+        friction: 5,
+        tension: 180,
+        useNativeDriver: true,
+      }).start();
+    }
+    prevLength.current = tube.length;
+  }, [tube.length, settleAnim]);
 
   useEffect(() => {
     if (shakeTrigger === 0) return;
@@ -69,12 +104,18 @@ export function GlassTube({
   useEffect(() => {
     if (complete && !prevComplete.current) {
       Animated.sequence([
-        Animated.spring(popAnim, { toValue: 1.09, friction: 4, tension: 180, useNativeDriver: true }),
-        Animated.spring(popAnim, { toValue: 1, friction: 5, tension: 140, useNativeDriver: true }),
+        Animated.spring(popAnim, { toValue: 1.12, friction: 3.5, tension: 200, useNativeDriver: true }),
+        Animated.spring(popAnim, { toValue: 1, friction: 4.5, tension: 150, useNativeDriver: true }),
       ]).start();
+      sparkleAnim.setValue(0);
+      Animated.timing(sparkleAnim, {
+        toValue: 1,
+        duration: 750,
+        useNativeDriver: true,
+      }).start();
     }
     prevComplete.current = complete;
-  }, [complete, popAnim]);
+  }, [complete, popAnim, sparkleAnim]);
 
   useEffect(() => {
     if (!isHintSource && !isHintTarget) {
@@ -131,7 +172,19 @@ export function GlassTube({
             transform: [
               { translateY: liftAnim },
               { translateX: shakeAnim },
-              { scale: popAnim },
+              {
+                rotate: tiltAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: ['0deg', '-5deg'],
+                }),
+              },
+              { scale: Animated.multiply(popAnim, settleAnim) },
+              {
+                scale: tiltAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [1, 1.045],
+                }),
+              },
             ],
           },
         ]}
@@ -165,6 +218,45 @@ export function GlassTube({
             <Text style={styles.completeCapText}>✓</Text>
           </View>
         )}
+
+        {/* Sparkle burst when the tube completes */}
+        {complete &&
+          SPARKLES.map((sp, i) => (
+            <Animated.View
+              key={i}
+              pointerEvents="none"
+              style={[
+                styles.sparkle,
+                {
+                  backgroundColor: sp.color,
+                  opacity: sparkleAnim.interpolate({
+                    inputRange: [0, 0.15, 0.7, 1],
+                    outputRange: [0, 1, 0.9, 0],
+                  }),
+                  transform: [
+                    {
+                      translateX: sparkleAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0, sp.dx],
+                      }),
+                    },
+                    {
+                      translateY: sparkleAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [-6, sp.dy],
+                      }),
+                    },
+                    {
+                      scale: sparkleAnim.interpolate({
+                        inputRange: [0, 0.4, 1],
+                        outputRange: [0.4, 1.15, 0.5],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            />
+          ))}
 
         {/* Outer glow for selected or complete */}
         <View
@@ -301,6 +393,16 @@ export function GlassTube({
   );
 }
 
+const SPARKLES = [
+  { dx: -34, dy: -42, color: '#FFD166' },
+  { dx: 34, dy: -46, color: '#24D18F' },
+  { dx: -42, dy: -8, color: '#3BA3FF' },
+  { dx: 42, dy: -4, color: '#FF63B8' },
+  { dx: -18, dy: -58, color: '#9B6BFF' },
+  { dx: 18, dy: -62, color: '#FFB627' },
+  { dx: 0, dy: -70, color: '#21D4E5' },
+];
+
 const styles = StyleSheet.create({
   wrapper: {
     alignItems: 'center',
@@ -309,6 +411,14 @@ const styles = StyleSheet.create({
   },
   animatedWrap: {
     alignItems: 'center',
+  },
+  sparkle: {
+    position: 'absolute',
+    top: 6,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    zIndex: 11,
   },
   hintPill: {
     position: 'absolute',

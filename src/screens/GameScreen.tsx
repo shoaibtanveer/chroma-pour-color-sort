@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
+  Animated,
   Modal,
   Pressable,
   StyleSheet,
@@ -51,6 +52,68 @@ interface GameScreenProps {
   onOpenShop: () => void;
   onNextLevel: () => void;
   onDoubleRewardAd: () => void;
+}
+
+function AnimatedStar({
+  filled,
+  index,
+  active,
+  mutedColor,
+}: {
+  filled: boolean;
+  index: number;
+  active: boolean;
+  mutedColor: string;
+}) {
+  const scale = useRef(new Animated.Value(0)).current;
+  const rotate = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!active) {
+      scale.setValue(0);
+      rotate.setValue(0);
+      return;
+    }
+    const anim = Animated.parallel([
+      Animated.spring(scale, {
+        toValue: 1,
+        friction: 4,
+        tension: 160,
+        delay: 180 + index * 220,
+        useNativeDriver: true,
+      }),
+      Animated.timing(rotate, {
+        toValue: 1,
+        duration: 520,
+        delay: 180 + index * 220,
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [active, index, scale, rotate]);
+
+  return (
+    <Animated.View
+      style={{
+        transform: [
+          { scale },
+          {
+            rotate: rotate.interpolate({
+              inputRange: [0, 1],
+              outputRange: ['-40deg', '0deg'],
+            }),
+          },
+        ],
+      }}
+    >
+      <Ionicons
+        name={filled ? 'star' : 'star-outline'}
+        size={index === 1 ? 52 : 42}
+        color={filled ? '#FFD166' : mutedColor}
+      />
+    </Animated.View>
+  );
 }
 
 export function GameScreen({
@@ -127,6 +190,27 @@ export function GameScreen({
       : levelConfig.difficulty === 'medium'
       ? theme.warning
       : theme.danger;
+
+  const winCardScale = useRef(new Animated.Value(0.85)).current;
+  const winCardOpacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!winSummary) return;
+    winCardScale.setValue(0.85);
+    winCardOpacity.setValue(0);
+    Animated.parallel([
+      Animated.spring(winCardScale, {
+        toValue: 1,
+        friction: 6,
+        tension: 140,
+        useNativeDriver: true,
+      }),
+      Animated.timing(winCardOpacity, {
+        toValue: 1,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [winSummary, winCardScale, winCardOpacity]);
 
   const extraTubeAvailable = extraTubesAdded < ECONOMY.MAX_EXTRA_TUBES;
   const totalWonCoins = winSummary
@@ -359,12 +443,14 @@ export function GameScreen({
       {/* Level Complete Modal */}
       <Modal visible={!!winSummary} transparent animationType="fade">
         <View style={styles.winBackdrop}>
-          <View
+          <Animated.View
             style={[
               styles.winCard,
               {
                 backgroundColor: theme.isDark ? '#161C38' : '#FFFFFF',
                 borderColor: theme.surfaceBorder,
+                opacity: winCardOpacity,
+                transform: [{ scale: winCardScale }],
               },
             ]}
           >
@@ -381,11 +467,12 @@ export function GameScreen({
 
             <View style={styles.starsRow}>
               {[1, 2, 3].map((s) => (
-                <Ionicons
+                <AnimatedStar
                   key={s}
-                  name={s <= (winSummary?.stars ?? 0) ? 'star' : 'star-outline'}
-                  size={40}
-                  color={s <= (winSummary?.stars ?? 0) ? '#FFD166' : theme.textMuted}
+                  index={s - 1}
+                  filled={s <= (winSummary?.stars ?? 0)}
+                  active={!!winSummary}
+                  mutedColor={theme.textMuted}
                 />
               ))}
             </View>
@@ -456,7 +543,7 @@ export function GameScreen({
                 Replay Level
               </Text>
             </Pressable>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
     </View>

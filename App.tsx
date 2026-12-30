@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { RewardedAdModal } from './src/components/RewardedAdModal';
 import { ECONOMY } from './src/constants/ads';
@@ -56,6 +56,31 @@ import {
 interface PendingReward {
   label: string;
   onClaim: () => void;
+}
+
+function ScreenTransition({ children }: { children: React.ReactNode }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(16)).current;
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 240,
+        useNativeDriver: true,
+      }),
+      Animated.spring(translateY, {
+        toValue: 0,
+        friction: 8,
+        tension: 120,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [opacity, translateY]);
+  return (
+    <Animated.View style={{ flex: 1, opacity, transform: [{ translateY }] }}>
+      {children}
+    </Animated.View>
+  );
 }
 
 export default function App() {
@@ -432,19 +457,30 @@ export default function App() {
         <StatusBar style={theme.isDark ? 'light' : 'dark'} />
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
           {screen === 'home' && (
+            <ScreenTransition key="home">
             <HomeScreen
               theme={theme}
               state={state}
               gameMode={gameMode}
-              onSelectMode={setGameMode}
-              onPlay={() => startLevel(state.currentLevel)}
+              onSelectMode={(mode) => {
+                playSelectSound(state.soundEnabled);
+                void triggerSelectHaptic(state.hapticsEnabled);
+                setGameMode(mode);
+              }}
+              onPlay={() => {
+                playSelectSound(state.soundEnabled);
+                void triggerSelectHaptic(state.hapticsEnabled);
+                startLevel(state.currentLevel);
+              }}
               onOpenLevels={() => setScreen('levels')}
               onOpenShop={handleOpenShop}
               onOpenSettings={() => setSettingsOpen(true)}
             />
+            </ScreenTransition>
           )}
 
           {screen === 'game' && (
+            <ScreenTransition key="game">
             <GameScreen
               theme={theme}
               levelConfig={levelConfig}
@@ -472,9 +508,11 @@ export default function App() {
               onNextLevel={() => startLevel(levelConfig.level + 1)}
               onDoubleRewardAd={handleWatchCoinsAd}
             />
+            </ScreenTransition>
           )}
 
           {screen === 'levels' && (
+            <ScreenTransition key="levels">
             <LevelsScreen
               theme={theme}
               state={state}
@@ -482,9 +520,11 @@ export default function App() {
               onBack={() => setScreen('home')}
               onOpenShop={handleOpenShop}
             />
+            </ScreenTransition>
           )}
 
           {screen === 'shop' && (
+            <ScreenTransition key="shop">
             <ShopScreen
               theme={theme}
               state={state}
@@ -493,6 +533,7 @@ export default function App() {
               onToggleRemoveAds={handleToggleRemoveAds}
               onSelectOrUnlockTheme={handleSelectOrUnlockTheme}
             />
+            </ScreenTransition>
           )}
 
           <SettingsModal
