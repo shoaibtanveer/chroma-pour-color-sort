@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { RewardedAdModal } from './src/components/RewardedAdModal';
 import { Scenery } from './src/components/Scenery';
@@ -9,7 +9,17 @@ import { VESSELS } from './src/constants/vessels';
 import { ECONOMY } from './src/constants/ads';
 import { THEMES } from './src/constants/themes';
 import { getBestHintMove, type HintMove } from './src/engine/hintSolver';
-import { generateDailyLevel, generateLevel } from './src/engine/levelGenerator';
+import { generateDailyLevel, generateLevel, tierCoinMultiplier } from './src/engine/levelGenerator';
+import {
+  addLives,
+  applyLivesRegen,
+  formatCountdown,
+  LIVES_REFILL_COIN_COST,
+  MAX_LIVES,
+  msUntilNextLife,
+  spendLife,
+} from './src/services/lives';
+import { LivesHearts } from './src/components/LivesHearts';
 import { findNewAchievements } from './src/constants/achievements';
 import {
   applyPour,
@@ -96,6 +106,8 @@ export default function App() {
   const [gameMode, setGameMode] = useState<GameMode>('classic');
   const [returnScreen, setReturnScreen] = useState<ScreenName>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [livesModalOpen, setLivesModalOpen] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   // Active level state
   const [levelConfig, setLevelConfig] = useState<LevelConfig>(() => generateLevel(1));
@@ -133,8 +145,13 @@ export default function App() {
     let mounted = true;
     (async () => {
       await initializeMobileAds();
-      const loaded = await loadPersistedState();
+      const loadedRaw = await loadPersistedState();
       if (!mounted) return;
+      const regen = applyLivesRegen(loadedRaw);
+      const loaded = { ...loadedRaw, ...regen };
+      if (regen.lives !== loadedRaw.lives || regen.livesUpdatedAt !== loadedRaw.livesUpdatedAt) {
+        void savePersistedState(loaded);
+      }
       setState(loaded);
       setGameMode(loaded.selectedMode);
       const initialCfg = generateLevel(loaded.currentLevel, loaded.selectedMode);
@@ -147,6 +164,25 @@ export default function App() {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
   }, []);
+
+  const livesMsUntilNext = msUntilNextLife(state, nowTick);
+
+  useEffect(() => {
+    if (state.lives >= MAX_LIVES && !livesModalOpen) return;
+    const id = setInterval(() => {
+      setNowTick(Date.now());
+      setState((prev) => {
+        const regen = applyLivesRegen(prev);
+        if (regen.lives === prev.lives && regen.livesUpdatedAt === prev.livesUpdatedAt) {
+          return prev;
+        }
+        const next = { ...prev, ...regen };
+        void savePersistedState(next);
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [state.lives, livesModalOpen]);
 
   const persistUpdate = useCallback((updater: (prev: PersistedState) => PersistedState) => {
     setState((prev) => {
@@ -176,20 +212,64 @@ export default function App() {
   }, []);
 
   const startLevel = useCallback(
-    (levelNum: number) => {
+    (levelNum: number, opts?: { bypassLives?: boolean }) => {
+      // 0 lives blocks starting a new (uncompleted) level. Replaying a
+      // completed level is always free.
+      const isReplay = (state.levelStars[levelNum] ?? 0) > 0;
+      const regen = applyLivesRegen(state);
+      if (!opts?.bypassLives && !isReplay && regen.lives <= 0) {
+        setNowTick(Date.now());
+        setLivesModalOpen(true);
+        return;
+      }
       const cfg = generateLevel(levelNum, gameMode);
       persistUpdate((prev) => ({
         ...prev,
+        ...applyLivesRegen(prev),
         currentLevel: levelNum,
       }));
       loadBoard(cfg);
     },
-    [persistUpdate, gameMode, loadBoard]
+    [persistUpdate, gameMode, loadBoard, state]
   );
+
 
   const startDaily = useCallback(() => {
     loadBoard(generateDailyLevel(getTodayKey()));
   }, [loadBoard]);
+
+  /**
+   * Restart handling with lives: restarting an uncompleted level after
+   * making moves (including when stuck with no moves left) costs 1 life.
+   * Restarting before any move, replaying a completed level, and the
+   * Daily Challenge are free. Quitting to home mid-level is also free
+   * (player-friendly) — the cost only applies on restart.
+   */
+  const handleRestart = useCallback(() => {
+    if (levelConfig.isDaily) {
+      startDaily();
+      return;
+    }
+    const isReplay = (state.levelStars[levelConfig.level] ?? 0) > 0;
+    if (moves === 0 || isReplay || winSummary) {
+      startLevel(levelConfig.level, { bypassLives: true });
+      return;
+    }
+    const regen = applyLivesRegen(state);
+    if (regen.lives <= 0) {
+      setNowTick(Date.now());
+      setLivesModalOpen(true);
+      return;
+    }
+    const spent = spendLife(regen);
+    persistUpdate((prev) => ({ ...prev, ...spendLife(applyLivesRegen(prev)) }));
+    flashBanner(
+      spent.lives > 0
+        ? `Restarted — 1 life used (${spent.lives} left)`
+        : 'Restarted — that was your last life!'
+    );
+    startLevel(levelConfig.level, { bypassLives: true });
+  }, [flashBanner, levelConfig.isDaily, levelConfig.level, moves, persistUpdate, startDaily, startLevel, state, winSummary]);
 
   const triggerShake = useCallback((index: number) => {
     setShakeMap((prev) => ({
@@ -209,7 +289,7 @@ export default function App() {
         ? dailyFirstCompletion
           ? ECONOMY.DAILY_CHALLENGE_COINS
           : 0
-        : ECONOMY.LEVEL_WIN_BASE_COINS;
+        : Math.round(ECONOMY.LEVEL_WIN_BASE_COINS * tierCoinMultiplier(levelConfig.tier));
       const starBonus = !isDaily && stars === 3 ? ECONOMY.THREE_STAR_BONUS : 0;
       const streakUpdate = computeUpdatedStreak(state.streak, state.lastCompletedDate);
       const streakBonus = streakUpdate.isFirstWinToday ? ECONOMY.DAILY_STREAK_BONUS : 0;
@@ -274,6 +354,7 @@ export default function App() {
       levelConfig.isDaily,
       levelConfig.level,
       levelConfig.parMoves,
+      levelConfig.tier,
       persistUpdate,
       state.dailyCompletedDates,
       state.hapticsEnabled,
@@ -611,6 +692,8 @@ export default function App() {
                 startDaily();
               }}
               dailyCompleted={state.dailyCompletedDates.includes(getTodayKey())}
+              livesMsUntilNext={livesMsUntilNext}
+              onLivesPress={() => { setNowTick(Date.now()); setLivesModalOpen(true); }}
               onOpenLevels={() => setScreen('levels')}
               onOpenShop={handleOpenShop}
               onOpenSettings={() => setSettingsOpen(true)}
@@ -633,6 +716,8 @@ export default function App() {
               hint={hint}
               shakeMap={shakeMap}
               coins={state.coins}
+              lives={state.lives}
+              livesMsUntilNext={livesMsUntilNext}
               adsRemoved={state.adsRemoved}
               colorblindMode={state.colorblindMode}
               winSummary={winSummary}
@@ -645,7 +730,7 @@ export default function App() {
               onUndo={handleUndo}
               onHint={handleHint}
               onAddExtraTube={handleAddExtraTube}
-              onRestart={() => (levelConfig.isDaily ? startDaily() : startLevel(levelConfig.level))}
+              onRestart={handleRestart}
               onBack={() => setScreen('home')}
               onOpenShop={handleOpenShop}
               onNextLevel={() => (levelConfig.isDaily ? setScreen('home') : startLevel(levelConfig.level + 1))}
@@ -659,6 +744,7 @@ export default function App() {
             <LevelsScreen
               theme={theme}
               state={state}
+              livesMsUntilNext={livesMsUntilNext}
               onSelectLevel={(lvl) => startLevel(lvl)}
               onBack={() => setScreen('home')}
               onOpenShop={handleOpenShop}
@@ -687,6 +773,91 @@ export default function App() {
               </Text>
             </View>
           )}
+
+          <Modal
+            visible={livesModalOpen}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setLivesModalOpen(false)}
+          >
+            <View style={styles.modalBackdrop}>
+              <View
+                style={[
+                  styles.livesCard,
+                  { backgroundColor: theme.surfaceElevated, borderColor: theme.surfaceBorder },
+                ]}
+              >
+                <Text style={[styles.livesTitle, { color: theme.textPrimary }]}>
+                  {state.lives <= 0 ? 'Out of lives!' : 'Your lives'}
+                </Text>
+                <LivesHearts
+                  theme={theme}
+                  lives={state.lives}
+                  msUntilNext={livesMsUntilNext}
+                  size={26}
+                  showCountdown={false}
+                />
+                <Text style={[styles.livesText, { color: theme.textSecondary }]}>
+                  {state.lives >= MAX_LIVES
+                    ? 'Lives full — good luck!'
+                    : `Next life in ${formatCountdown(livesMsUntilNext)} (1 every 30 min). Restarting a level after making moves uses 1 life.`}
+                </Text>
+                {state.lives < MAX_LIVES && (
+                  <>
+                    <Pressable
+                      style={[styles.livesBtn, { backgroundColor: theme.accent }]}
+                      onPress={() => {
+                        setLivesModalOpen(false);
+                        setPendingReward({
+                          label: '+1 Life',
+                          onClaim: () => {
+                            persistUpdate((prev) => ({
+                              ...prev,
+                              ...addLives(applyLivesRegen(prev), 1),
+                            }));
+                            playCoinSound(state.soundEnabled);
+                            flashBanner('+1 life added!');
+                          },
+                        });
+                      }}
+                    >
+                      <Text style={styles.livesBtnText}>Watch ad for +1 life</Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.livesBtn,
+                        {
+                          backgroundColor: theme.surface,
+                          borderWidth: 1,
+                          borderColor: theme.surfaceBorder,
+                          opacity: state.coins >= LIVES_REFILL_COIN_COST ? 1 : 0.45,
+                        },
+                      ]}
+                      disabled={state.coins < LIVES_REFILL_COIN_COST}
+                      onPress={() => {
+                        persistUpdate((prev) => ({
+                          ...prev,
+                          coins: prev.coins - LIVES_REFILL_COIN_COST,
+                          ...addLives(applyLivesRegen(prev), MAX_LIVES),
+                        }));
+                        playCoinSound(state.soundEnabled);
+                        flashBanner('Lives refilled!');
+                        setLivesModalOpen(false);
+                      }}
+                    >
+                      <Text style={[styles.livesBtnText, { color: theme.textPrimary }]}>
+                        Refill all lives · {LIVES_REFILL_COIN_COST} coins
+                        {state.coins < LIVES_REFILL_COIN_COST ? ` (you have ${state.coins})` : ''}
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+                <Pressable style={styles.livesClose} onPress={() => setLivesModalOpen(false)}>
+                  <Text style={{ color: theme.textMuted, fontWeight: '800' }}>Close</Text>
+                </Pressable>
+              </View>
+            </View>
+          </Modal>
 
           <SettingsModal
             visible={settingsOpen}
@@ -746,6 +917,32 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     textAlign: 'center',
   },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(5,8,20,0.62)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  livesCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 22,
+    alignItems: 'center',
+    gap: 12,
+  },
+  livesTitle: { fontSize: 22, fontWeight: '900' },
+  livesText: { fontSize: 13.5, lineHeight: 19, textAlign: 'center' },
+  livesBtn: {
+    width: '100%',
+    paddingVertical: 13,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  livesBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
+  livesClose: { paddingVertical: 6, paddingHorizontal: 14 },
   loading: {
     flex: 1,
     alignItems: 'center',

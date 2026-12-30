@@ -23,6 +23,8 @@ export const DEFAULT_PERSISTED_STATE: PersistedState = {
   selectedMode: 'classic',
   selectedVessel: 'classic',
   unlockedVessels: ['classic'],
+  lives: 5,
+  livesUpdatedAt: null,
 };
 
 export function getTodayKey(date = new Date()): string {
@@ -97,6 +99,14 @@ export async function loadPersistedState(): Promise<PersistedState> {
             ])
           )
         : ['classic'],
+      lives:
+        typeof parsed.lives === 'number' && Number.isFinite(parsed.lives)
+          ? Math.max(0, Math.min(5, Math.floor(parsed.lives)))
+          : 5,
+      livesUpdatedAt:
+        typeof parsed.livesUpdatedAt === 'number' && Number.isFinite(parsed.livesUpdatedAt)
+          ? parsed.livesUpdatedAt
+          : null,
     };
   } catch {
     return DEFAULT_PERSISTED_STATE;

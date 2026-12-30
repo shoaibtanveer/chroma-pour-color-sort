@@ -4,7 +4,10 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdBanner } from '../components/AdBanner';
 import { GlassTube } from '../components/GlassTube';
+import { LivesHearts } from '../components/LivesHearts';
 import { Mascot } from '../components/Mascot';
+import { getDifficultyTier, TIER_LABEL } from '../engine/levelGenerator';
+import { TIER_COLORS } from './LevelsScreen';
 import type { GameMode, GameTheme, PersistedState, Tube } from '../engine/types';
 
 interface HomeScreenProps {
@@ -18,6 +21,8 @@ interface HomeScreenProps {
   onSelectMode: (mode: GameMode) => void;
   onPlayDaily: () => void;
   dailyCompleted: boolean;
+  livesMsUntilNext: number;
+  onLivesPress: () => void;
 }
 
 const MODES: Array<{ id: GameMode; label: string; blurb: string; icon: string }> = [
@@ -45,7 +50,10 @@ export function HomeScreen({
   onSelectMode,
   onPlayDaily,
   dailyCompleted,
+  livesMsUntilNext,
+  onLivesPress,
 }: HomeScreenProps) {
+  const nextTier = getDifficultyTier(state.currentLevel);
   const totalStars = Object.values(state.levelStars).reduce((sum, s) => sum + s, 0);
 
   return (
@@ -65,6 +73,17 @@ export function HomeScreen({
             <Ionicons name="ellipse" size={11} color="#FFD166" />
             <Text style={[styles.pillText, { color: theme.textPrimary }]}>{state.coins}</Text>
           </View>
+
+          <Pressable
+            onPress={onLivesPress}
+            style={[
+              styles.pill,
+              { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+            ]}
+            accessibilityLabel="View lives"
+          >
+            <LivesHearts theme={theme} lives={state.lives} msUntilNext={livesMsUntilNext} size={14} />
+          </Pressable>
 
           <View style={styles.topRight}>
             <Pressable
@@ -237,6 +256,9 @@ export function HomeScreen({
           >
             <Ionicons name="play" size={22} color="#FFFFFF" />
             <Text style={styles.playText}>Play Level {state.currentLevel}</Text>
+            <View style={[styles.tierChip, { backgroundColor: TIER_COLORS[nextTier] }]}>
+              <Text style={styles.tierChipText}>{TIER_LABEL[nextTier]}</Text>
+            </View>
           </LinearGradient>
         </Pressable>
 
@@ -331,7 +353,10 @@ export function HomeScreen({
             single colour to win. Every 5th level from level 10 is a Hidden
             Colours level — layers below the top show as ? until exposed.
             Every 7th level from level 14 has a Vine bottle, locked until
-            you complete any one tube.
+            you complete any one tube. Levels repeat Normal, Normal, Hard,
+            Super Hard — Hard pays +50% coins, Super Hard double. You have
+            5 lives: restarting a level after making moves uses one, and a
+            life refills every 30 minutes.
           </Text>
         </View>
       </ScrollView>
@@ -346,6 +371,8 @@ export function HomeScreen({
 }
 
 const styles = StyleSheet.create({
+  tierChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 },
+  tierChipText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
   root: {
     flex: 1,
   },

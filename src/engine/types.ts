@@ -23,6 +23,9 @@ export interface PourMove {
 
 export type SpecialKind = 'hidden' | 'vine';
 
+/** Repeating difficulty cycle tier: Normal, Normal, Hard, Super Hard. */
+export type DifficultyTier = 'normal' | 'hard' | 'super-hard';
+
 export interface LevelConfig {
   level: number;
   tubes: Tube[];
@@ -30,6 +33,8 @@ export interface LevelConfig {
   emptyTubes: number;
   parMoves: number;
   difficulty: 'easy' | 'medium' | 'hard' | 'expert';
+  /** Position in the Normal/Normal/Hard/Super-Hard cycle. */
+  tier: DifficultyTier;
   /** Special mechanic for this level, if any (hidden colours / vine bottle). */
   special?: SpecialKind;
   /** Index of the vine-locked tube on vine levels (locked until a tube completes). */
@@ -100,6 +105,10 @@ export interface PersistedState {
   selectedVessel: VesselShape;
   /** Vessel shape skins the player owns. */
   unlockedVessels: VesselShape[];
+  /** Current lives (0..5). */
+  lives: number;
+  /** Epoch ms of last lives change/regen anchor; null = full/never spent. */
+  livesUpdatedAt: number | null;
 }
 
 export type RewardType = 'undo' | 'hint' | 'extraTube' | 'coins' | 'themePreview';

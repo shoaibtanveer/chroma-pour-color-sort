@@ -14,7 +14,10 @@ import {
 import { AdBanner } from '../components/AdBanner';
 import { ConfettiBurst } from '../components/ConfettiBurst';
 import { GlassTube, MOUTH_OFFSET_Y, vesselWrapperHeight } from '../components/GlassTube';
+import { LivesHearts } from '../components/LivesHearts';
 import { Mascot } from '../components/Mascot';
+import { TIER_LABEL } from '../engine/levelGenerator';
+import { TIER_COLORS } from './LevelsScreen';
 import { LIQUID_COLORS } from '../constants/colors';
 import { ECONOMY } from '../constants/ads';
 import type { HintMove } from '../engine/hintSolver';
@@ -51,6 +54,8 @@ interface GameScreenProps {
   hint: HintMove | null;
   shakeMap: Record<number, number>;
   coins: number;
+  lives: number;
+  livesMsUntilNext: number;
   adsRemoved: boolean;
   colorblindMode: boolean;
   winSummary: WinSummary | null;
@@ -147,6 +152,8 @@ export function GameScreen({
   hint,
   shakeMap,
   coins,
+  lives,
+  livesMsUntilNext,
   adsRemoved,
   colorblindMode,
   winSummary,
@@ -231,12 +238,7 @@ export function GameScreen({
   // Shared stream progress: overlay drives it, target tube fills from it.
   const streamProgress = useRef(new Animated.Value(0)).current;
 
-  const diffColor =
-    levelConfig.difficulty === 'easy'
-      ? theme.success
-      : levelConfig.difficulty === 'medium'
-      ? theme.warning
-      : theme.danger;
+  const diffColor = TIER_COLORS[levelConfig.tier];
 
   const winCardScale = useRef(new Animated.Value(0.85)).current;
   const winCardOpacity = useRef(new Animated.Value(0)).current;
@@ -287,9 +289,13 @@ export function GameScreen({
               <Text style={[styles.levelTitle, { color: theme.textPrimary }]}>
                 {levelConfig.isDaily ? 'Daily Challenge' : `Level ${levelConfig.level}`}
               </Text>
-              <View style={[styles.diffDot, { backgroundColor: diffColor }]}>
-                <Text style={styles.diffText}>{levelConfig.difficulty.toUpperCase()}</Text>
-              </View>
+              {!levelConfig.isDaily && (
+                <View style={[styles.diffDot, { backgroundColor: diffColor }]}>
+                  <Text style={[styles.diffText, { color: '#FFFFFF' }]}>
+                    {TIER_LABEL[levelConfig.tier]}
+                  </Text>
+                </View>
+              )}
               {levelConfig.special === 'hidden' && (
                 <View style={[styles.diffDot, { backgroundColor: '#9B6BFF' }]}>
                   <Text style={[styles.diffText, { color: '#FFFFFF' }]}>? HIDDEN</Text>
@@ -326,6 +332,10 @@ export function GameScreen({
             <Ionicons name="ellipse" size={10} color="#FFD166" />
             <Text style={[styles.coinText, { color: theme.textPrimary }]}>{coins}</Text>
           </Pressable>
+        </View>
+
+        <View style={styles.livesRow}>
+          <LivesHearts theme={theme} lives={lives} msUntilNext={livesMsUntilNext} size={15} />
         </View>
 
         {/* Star progress vs par */}
@@ -1190,6 +1200,7 @@ function PourOverlay({
 }
 
 const styles = StyleSheet.create({
+  livesRow: { alignItems: 'center', marginBottom: 2 },
   root: {
     flex: 1,
   },

@@ -8,7 +8,7 @@ import {
   isTubeComplete,
   TUBE_CAPACITY,
 } from './puzzleEngine';
-import type { ColorId, GameMode, LevelConfig, SpecialKind, Tube } from './types';
+import type { ColorId, DifficultyTier, GameMode, LevelConfig, SpecialKind, Tube } from './types';
 
 function createSeededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -77,6 +77,33 @@ function getLevelParams(level: number): {
     scrambleSteps: 145 + Math.min(35, level - 55),
     difficulty: 'expert',
   };
+}
+
+/**
+ * Difficulty cycle (user-requested pattern, repeats every 4 levels):
+ *   Normal, Normal, Hard, Super Hard, Normal, Normal, Hard, Super Hard...
+ * i.e. levels 1-2 Normal, 3 Hard, 4 Super Hard, 5-6 Normal, 7 Hard,
+ * 8 Super Hard, 9-10 Normal, 11 Hard, 12 Super Hard, and so on.
+ * Absolute difficulty still scales with level number (colour ramp in
+ * getLevelParams), so an early Hard is easier than a late Normal.
+ * Hard: +1 colour, 1 empty tube, more scramble.
+ * Super Hard: +2 colours, 1 empty tube, maximum scramble.
+ * (Relax mode still grants its 2 spare tubes; Challenge stacks its own +1.)
+ */
+export function getDifficultyTier(level: number): DifficultyTier {
+  const pos = (Math.max(1, Math.floor(level)) - 1) % 4;
+  return pos === 2 ? 'hard' : pos === 3 ? 'super-hard' : 'normal';
+}
+
+export const TIER_LABEL: Record<DifficultyTier, string> = {
+  normal: 'NORMAL',
+  hard: 'HARD',
+  'super-hard': 'SUPER HARD',
+};
+
+/** Win coin multiplier per tier: Hard +50%, Super Hard double. */
+export function tierCoinMultiplier(tier: DifficultyTier): number {
+  return tier === 'super-hard' ? 2 : tier === 'hard' ? 1.5 : 1;
 }
 
 /**
@@ -194,6 +221,7 @@ function getHandcraftedLevel(level: number): LevelConfig | null {
       emptyTubes: 1,
       parMoves: 4,
       difficulty: 'easy',
+      tier: 'normal',
     };
   }
   if (level === 2) {
@@ -210,6 +238,7 @@ function getHandcraftedLevel(level: number): LevelConfig | null {
       emptyTubes: 2,
       parMoves: 10,
       difficulty: 'easy',
+      tier: 'normal',
     };
   }
   return null;
@@ -267,7 +296,8 @@ function pathUnlocksVine(
 export function generateLevel(
   level: number,
   mode: GameMode = 'classic',
-  seedSalt = 0
+  seedSalt = 0,
+  applyTier = true
 ): LevelConfig {
   const safeLevel = Math.max(1, Math.floor(level));
   const handcrafted = getHandcraftedLevel(safeLevel);
@@ -279,19 +309,24 @@ export function generateLevel(
   }
 
   const base = getLevelParams(safeLevel);
+  const tier: DifficultyTier = applyTier ? getDifficultyTier(safeLevel) : 'normal';
+  const tierColors = tier === 'super-hard' ? 2 : tier === 'hard' ? 1 : 0;
+  const tierScramble = tier === 'super-hard' ? 1.5 : tier === 'hard' ? 1.25 : 1;
   // Game modes: Challenge adds a colour and removes the spare tube;
   // Relax keeps two empty tubes at every level for a calm game.
-  const colorCount =
-    mode === 'challenge' ? Math.min(12, base.colorCount + 1) : base.colorCount;
+  const colorCount = Math.min(
+    12,
+    base.colorCount + tierColors + (mode === 'challenge' ? 1 : 0)
+  );
   const emptyTubes =
-    mode === 'challenge' ? 1 : mode === 'relax' ? 2 : base.emptyTubes;
-  const scrambleSteps =
-    mode === 'challenge'
-      ? Math.round(base.scrambleSteps * 1.3)
-      : mode === 'relax'
-        ? Math.round(base.scrambleSteps * 0.8)
-        : base.scrambleSteps;
-  const difficulty = base.difficulty;
+    mode === 'relax' ? 2 : tier !== 'normal' || mode === 'challenge' ? 1 : base.emptyTubes;
+  const scrambleSteps = Math.round(
+    base.scrambleSteps *
+      tierScramble *
+      (mode === 'challenge' ? 1.3 : mode === 'relax' ? 0.8 : 1)
+  );
+  const difficulty =
+    tier === 'super-hard' ? 'expert' : tier === 'hard' && base.difficulty === 'easy' ? 'medium' : base.difficulty;
 
   // Generate several candidate boards and keep the hardest one: the board
   // whose shortest solution (from the hint solver) is longest. Boards that
@@ -372,6 +407,7 @@ export function generateLevel(
     emptyTubes,
     parMoves,
     difficulty,
+    tier,
     special,
     vineTubeIndex: special === 'vine' ? vineTubeIndex : undefined,
   };
@@ -385,7 +421,7 @@ export function generateDailyLevel(dateKey: string): LevelConfig {
   for (let i = 0; i < dateKey.length; i++) {
     hash = (Math.imul(hash, 31) + dateKey.charCodeAt(i)) >>> 0;
   }
-  const cfg = generateLevel(12, 'classic', hash);
+  const cfg = generateLevel(12, 'classic', hash, false);
   return {
     ...cfg,
     special: undefined,

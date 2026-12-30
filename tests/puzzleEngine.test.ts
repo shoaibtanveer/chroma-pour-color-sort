@@ -255,7 +255,8 @@ test('big endgame boards scale to 12 colours / 13-14 tubes and stay valid', () =
 
 test('balls mode generates a normal solvable board', () => {
   const config = generateLevel(8, 'balls');
-  assert.equal(config.colorCount, 6);
+  // Level 8 is Super Hard in the cycle: 6 base + 2 tier colours.
+  assert.equal(config.colorCount, 8);
   const solution = findSolutionPath(config.tubes, 60000);
   assert.ok(solution && solution.length > 0);
   let board = config.tubes;
@@ -265,4 +266,79 @@ test('balls mode generates a normal solvable board', () => {
     board = next.nextTubes;
   }
   assert.equal(isSolved(board), true);
+});
+
+import { getDifficultyTier, tierCoinMultiplier } from '../src/engine/levelGenerator';
+import {
+  addLives,
+  applyLivesRegen,
+  formatCountdown,
+  LIFE_REGEN_MS,
+  MAX_LIVES,
+  msUntilNextLife,
+  spendLife,
+} from '../src/services/lives';
+
+test('difficulty cycle repeats Normal, Normal, Hard, Super Hard', () => {
+  const tiers = Array.from({ length: 12 }, (_, i) => getDifficultyTier(i + 1));
+  assert.deepEqual(tiers, [
+    'normal', 'normal', 'hard', 'super-hard',
+    'normal', 'normal', 'hard', 'super-hard',
+    'normal', 'normal', 'hard', 'super-hard',
+  ]);
+  assert.equal(generateLevel(3).tier, 'hard');
+  assert.equal(generateLevel(4).tier, 'super-hard');
+  assert.equal(generateLevel(5).tier, 'normal');
+  // Hard adds a colour + 1 empty tube; Super Hard adds two colours.
+  assert.equal(generateLevel(3).colorCount, 5); // base 4 + 1
+  assert.equal(generateLevel(3).emptyTubes, 1);
+  assert.equal(generateLevel(4).colorCount, 6); // base 4 + 2
+  assert.equal(generateLevel(4).emptyTubes, 1);
+  assert.equal(generateLevel(5).colorCount, 5);
+  assert.equal(tierCoinMultiplier('normal'), 1);
+  assert.equal(tierCoinMultiplier('hard'), 1.5);
+  assert.equal(tierCoinMultiplier('super-hard'), 2);
+  // Daily Challenge stays Normal tier regardless of date.
+  assert.equal(generateDailyLevel('2026-12-30').tier, 'normal');
+});
+
+test('hard and super-hard levels remain solvable by hintSolver', () => {
+  for (const level of [3, 4, 7, 8, 11, 12, 19, 20]) {
+    const config = generateLevel(level);
+    assert.ok(config.tier === 'hard' || config.tier === 'super-hard');
+    const solution = findSolutionPath(config.tubes, 80000);
+    assert.ok(solution && solution.length > 0, `Level ${level} (${config.tier}) unsolved`);
+    let board = config.tubes;
+    for (const move of solution!) {
+      const next = applyPour(board, move.from, move.to);
+      assert.ok(next);
+      board = next.nextTubes;
+    }
+    assert.equal(isSolved(board), true, `Level ${level} solution did not solve board`);
+  }
+});
+
+test('lives regen, spend, refill and clock safety', () => {
+  const t0 = 1_700_000_000_000;
+  // Spend from full starts the regen clock.
+  let s = spendLife({ lives: 5, livesUpdatedAt: null }, t0);
+  assert.deepEqual(s, { lives: 4, livesUpdatedAt: t0 });
+  // No regen before 30 minutes; exactly 1 after.
+  assert.equal(applyLivesRegen(s, t0 + LIFE_REGEN_MS - 1).lives, 4);
+  s = applyLivesRegen(s, t0 + LIFE_REGEN_MS);
+  assert.deepEqual(s, { lives: 5, livesUpdatedAt: null });
+  // Long absence refills to cap, never above.
+  assert.equal(applyLivesRegen({ lives: 0, livesUpdatedAt: t0 }, t0 + 100 * LIFE_REGEN_MS).lives, MAX_LIVES);
+  // Partial progress carries over (remainder kept).
+  const partial = applyLivesRegen({ lives: 2, livesUpdatedAt: t0 }, t0 + LIFE_REGEN_MS + 60000);
+  assert.equal(partial.lives, 3);
+  assert.equal(msUntilNextLife(partial, t0 + LIFE_REGEN_MS + 60000), LIFE_REGEN_MS - 60000);
+  // Backwards clock grants/removes nothing.
+  assert.equal(applyLivesRegen({ lives: 3, livesUpdatedAt: t0 }, t0 - 999999).lives, 3);
+  // Spend at 0 stays 0; add caps at 5.
+  assert.equal(spendLife({ lives: 0, livesUpdatedAt: t0 }, t0).lives, 0);
+  assert.equal(addLives({ lives: 4, livesUpdatedAt: t0 }, 5, t0).lives, 5);
+  assert.equal(addLives({ lives: 0, livesUpdatedAt: t0 }, 1, t0).lives, 1);
+  assert.equal(formatCountdown(29 * 60000 + 5000), '29:05');
+  assert.equal(formatCountdown(0), '0:00');
 });
