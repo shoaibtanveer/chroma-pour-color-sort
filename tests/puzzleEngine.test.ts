@@ -239,11 +239,12 @@ test('big endgame boards scale up and stay valid (softened late-game ramp)', () 
   const lvl45 = generateLevel(45);
   assert.equal(lvl45.colorCount, 10);
   assert.equal(lvl45.tubes.length, 11);
-  // Level 35 (Hard + Hidden) softened: 9 base + 1 tier = 10 colours.
+  // Level 35 (Hard + Hidden) middle-ground tuning: 9 base + 1 tier =
+  // 10 colours (was 11, too hard) with 1 empty tube (2 was too easy).
   const lvl35 = generateLevel(35);
   assert.equal(lvl35.tier, 'hard');
   assert.equal(lvl35.colorCount, 10);
-  assert.equal(lvl35.emptyTubes, 2);
+  assert.equal(lvl35.emptyTubes, 1);
   for (const config of [lvl56, lvl60relax, lvl45]) {
     assert.equal(isSolved(config.tubes), false);
     const counts = new Map<string, number>();

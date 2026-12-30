@@ -63,9 +63,10 @@ function getLevelParams(level: number): {
   if (level <= 28) {
     return { colorCount: 9, emptyTubes: 1, scrambleSteps: 92, difficulty: 'expert' };
   }
-  // Late-game softened 2026-12-30 (user: Level 35 a bit too hard):
-  // colour ramp plateaus one step lower and scramble eases, so Hard at
-  // level 35 is 10 colours (was 11) while Super Hard still peaks higher.
+  // Late-game re-tuned 2026-12-30 to a middle ground: Level 35 at
+  // 11 colours / 1 empty was a bit too hard, then 10 colours / 2 empty
+  // was a bit too easy. Now 10 colours / 1 empty (colour ramp stays one
+  // step lower, but the single spare tube is back).
   if (level <= 40) {
     return { colorCount: 9, emptyTubes: 1, scrambleSteps: 80, difficulty: 'expert' };
   }
@@ -315,17 +316,19 @@ export function generateLevel(
   const base = getLevelParams(safeLevel);
   const tier: DifficultyTier = applyTier ? getDifficultyTier(safeLevel) : 'normal';
   const tierColors = tier === 'super-hard' ? 2 : tier === 'hard' ? 1 : 0;
-  const tierScramble = tier === 'super-hard' ? 1.35 : tier === 'hard' ? 1.15 : 1;
+  // Scramble halfway back toward the original (Hard 1.25 / Super 1.5,
+  // softened to 1.15 / 1.35, now 1.20 / 1.42).
+  const tierScramble = tier === 'super-hard' ? 1.42 : tier === 'hard' ? 1.2 : 1;
   // Game modes: Challenge adds a colour and removes the spare tube;
   // Relax keeps two empty tubes at every level for a calm game.
   const colorCount = Math.min(
     12,
     base.colorCount + tierColors + (mode === 'challenge' ? 1 : 0)
   );
-  // Hard levels from 29+ get a second spare tube (Super Hard keeps 1),
-  // so the Hard+Hidden combination at e.g. level 35 stays fair.
+  // Middle-ground tuning: Hard keeps a single spare tube at every level
+  // (the brief 29+ second spare made late Hard levels too easy).
   const emptyTubes =
-    mode === 'relax' || (tier === 'hard' && safeLevel >= 29 && mode !== 'challenge')
+    mode === 'relax'
       ? 2
       : tier !== 'normal' || mode === 'challenge'
         ? 1
