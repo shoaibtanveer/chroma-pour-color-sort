@@ -409,3 +409,105 @@ test('modes progress independently and legacy fields mirror Classic', () => {
   assert.equal(getModeProgress(state, 'balls').currentLevel, 1);
   assert.equal(state.currentLevel, 2);
 });
+
+import {
+  hiddenPeekIndices,
+  hiddenPeekSeed,
+  hiddenVisibleIndices,
+  isLayerHiddenInHiddenMode,
+  topRunStartIndex,
+} from '../src/engine/hiddenVisibility';
+
+test('hidden colours reveal top run plus 1-2 seeded random peek layers', () => {
+  // Full mixed bottle, top run of 1: 3 hidden candidates, peek 1 or 2 of
+  // them at random positions, at least one layer stays "?".
+  const tube = ['coral', 'sky', 'emerald', 'amber'] as any;
+  const counts = new Set<number>();
+  const positions = new Set<number>();
+  for (let bottle = 0; bottle < 40; bottle++) {
+    const seed = hiddenPeekSeed(35, 'classic', bottle);
+    const peek = hiddenPeekIndices(tube, seed);
+    assert.ok(peek.length === 1 || peek.length === 2, `peek count ${peek.length}`);
+    counts.add(peek.length);
+    for (const idx of peek) {
+      assert.ok(idx >= 0 && idx < 3, 'peek must be below the top run');
+      positions.add(idx);
+    }
+    const visible = hiddenVisibleIndices(tube, seed);
+    assert.ok(visible.has(3), 'top layer always visible');
+    assert.equal(visible.size, 1 + peek.length);
+    assert.ok(visible.size < tube.length, 'at least one layer stays hidden');
+    // Deterministic: same seed + board always reveals the same layers
+    // (re-render / restart / undo back to this board).
+    assert.deepEqual(hiddenPeekIndices(tube, seed), peek);
+    assert.deepEqual(
+      [...hiddenVisibleIndices(tube, seed)].sort(),
+      [...visible].sort()
+    );
+  }
+  // Mix across the board: some bottles peek 1, some peek 2, and peek
+  // positions vary (bottom, centre, just under the top).
+  assert.deepEqual([...counts].sort(), [1, 2]);
+  assert.deepEqual([...positions].sort(), [0, 1, 2]);
+
+  // Different level/mode seeds give their own deterministic peeks.
+  const seedA = hiddenPeekSeed(35, 'classic', 0);
+  assert.notEqual(seedA, hiddenPeekSeed(35, 'challenge', 0));
+  assert.notEqual(seedA, hiddenPeekSeed(40, 'classic', 0));
+  assert.deepEqual(
+    hiddenPeekIndices(tube, hiddenPeekSeed(35, 'balls', 3)),
+    hiddenPeekIndices(tube, hiddenPeekSeed(35, 'balls', 3))
+  );
+});
+
+test('hidden peek handles short, solid and empty bottles gracefully', () => {
+  const seed = hiddenPeekSeed(10, 'classic', 0);
+  assert.deepEqual(hiddenPeekIndices([] as any, seed), []);
+  assert.deepEqual(hiddenPeekIndices(['coral'] as any, seed), []);
+  // Two different layers: top + the one below are both visible.
+  assert.deepEqual(hiddenPeekIndices(['coral', 'sky'] as any, seed), [0]);
+  assert.equal(
+    hiddenVisibleIndices(['coral', 'sky'] as any, seed).size,
+    2
+  );
+  // Solid tube: nothing hidden, no peek needed.
+  const solid = ['sky', 'sky', 'sky', 'sky'] as any;
+  assert.equal(topRunStartIndex(solid), 0);
+  assert.deepEqual(hiddenPeekIndices(solid, seed), []);
+  assert.equal(hiddenVisibleIndices(solid, seed).size, 4);
+  // Top run of 2 over 2 hidden layers: peek exactly 1, one stays "?".
+  const topTwo = ['coral', 'emerald', 'amber', 'amber'] as any;
+  for (let bottle = 0; bottle < 12; bottle++) {
+    const s = hiddenPeekSeed(15, 'relax', bottle);
+    const peek = hiddenPeekIndices(topTwo, s);
+    assert.equal(peek.length, 1);
+    assert.ok(peek[0] === 0 || peek[0] === 1);
+    const visible = hiddenVisibleIndices(topTwo, s);
+    assert.ok(visible.has(2) && visible.has(3), 'whole top run visible');
+    assert.equal(visible.size, 3);
+  }
+});
+
+test('hidden visibility derives from board state, so undo restores it', () => {
+  const board = [
+    ['coral', 'sky', 'emerald', 'amber'],
+    ['amber', 'amber', 'sky'],
+    [],
+  ] as any;
+  const seed = hiddenPeekSeed(35, 'classic', 0);
+  const before = [...hiddenVisibleIndices(board[0], seed)].sort();
+  const poured = applyPour(board, 0, 2);
+  assert.ok(poured);
+  // Newly exposed top is visible after the pour.
+  const afterTube = poured!.nextTubes[0];
+  assert.equal(
+    isLayerHiddenInHiddenMode(afterTube, afterTube.length - 1, seed),
+    false
+  );
+  const reverted = undoMove(poured!.nextTubes, poured!.move);
+  assert.deepEqual(reverted, board);
+  assert.deepEqual(
+    [...hiddenVisibleIndices(reverted[0], seed)].sort(),
+    before
+  );
+});

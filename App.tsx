@@ -758,6 +758,7 @@ export default function App() {
               pouring={pouring}
               vineLockedIndex={vineLockedIndex}
               renderStyle={gameMode === 'balls' ? 'balls' : 'liquid'}
+              gameMode={gameMode}
               vessel={state.selectedVessel}
               onTubePress={handleTubePress}
               onUndo={handleUndo}

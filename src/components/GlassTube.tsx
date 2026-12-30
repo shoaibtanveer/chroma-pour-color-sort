@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { LIQUID_COLORS } from '../constants/colors';
+import { hiddenVisibleIndices } from '../engine/hiddenVisibility';
 import { isTubeComplete, TUBE_CAPACITY } from '../engine/puzzleEngine';
 import type { GameTheme, Tube, VesselShape } from '../engine/types';
 
@@ -22,8 +23,11 @@ interface GlassTubeProps {
   isHintTarget?: boolean;
   shakeTrigger?: number;
   colorblindMode?: boolean;
-  /** Hidden-colours special level: layers below the top run show as "?". */
+  /** Hidden-colours special level: top run plus one or two seeded random
+   *  peek layers show; the rest below the top run show as "?". */
   hiddenMode?: boolean;
+  /** Deterministic seed (level+mode+bottle) for the peek layers. */
+  hiddenPeekSeed?: string;
   /** Render layers as glossy balls instead of liquid (Balls mode). */
   renderStyle?: 'liquid' | 'balls';
   /** Vessel shape skin. */
@@ -61,6 +65,7 @@ export function GlassTube({
   shakeTrigger = 0,
   colorblindMode = false,
   hiddenMode = false,
+  hiddenPeekSeed = 'hidden:0:classic:0',
   renderStyle = 'liquid',
   vessel = 'classic',
   vine = false,
@@ -198,11 +203,12 @@ export function GlassTube({
     : theme.tubeBorder;
 
   const topColorSpec = tube.length > 0 ? LIQUID_COLORS[tube[tube.length - 1]] : null;
-  // First index of the exposed top run; layers below it stay hidden.
-  let topRunStart = tube.length;
-  while (topRunStart > 0 && tube[topRunStart - 1] === tube[tube.length - 1]) {
-    topRunStart--;
-  }
+  // Hidden Colours: top run is visible, plus one or two seeded random
+  // peek layers below it; everything else below the top run is "?".
+  // Derived purely from board + seed, so undo/restart restore it exactly.
+  const hiddenVisible = hiddenMode
+    ? hiddenVisibleIndices(tube, hiddenPeekSeed)
+    : null;
 
   return (
     <Pressable
@@ -428,7 +434,7 @@ export function GlassTube({
               const isTop = idx === tube.length - 1;
               const sameAbove = !isTop && tube[idx + 1] === colorId;
               const sameBelow = !isBottom && tube[idx - 1] === colorId;
-              const isHidden = hiddenMode && idx < topRunStart;
+              const isHidden = hiddenMode && !hiddenVisible!.has(idx);
               // Gradual drain of the pouring run (top `drain.count` layers).
               const drainStart = drain ? tube.length - drain.count : tube.length;
               const isDraining = !!drain && idx >= drainStart;

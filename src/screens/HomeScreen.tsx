@@ -362,7 +362,8 @@ export function HomeScreen({
             Tap a tube, then tap another tube to pour. You can only pour onto
             the same colour or into an empty tube. Sort every tube into a
             single colour to win. Every 5th level from level 10 is a Hidden
-            Colours level — layers below the top show as ? until exposed.
+            Colours level — most layers below the top show as ?, with one
+            or two random layers peeked as clues.
             Every 7th level from level 14 has a Vine bottle, locked until
             you complete any one tube. Levels repeat Normal, Normal, Hard,
             Super Hard — Hard pays +50% coins, Super Hard double. You have

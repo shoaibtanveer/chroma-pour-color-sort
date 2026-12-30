@@ -16,13 +16,14 @@ import { ConfettiBurst } from '../components/ConfettiBurst';
 import { GlassTube, MOUTH_OFFSET_Y, vesselWrapperHeight } from '../components/GlassTube';
 import { LivesHearts } from '../components/LivesHearts';
 import { Mascot } from '../components/Mascot';
+import { hiddenPeekSeed } from '../engine/hiddenVisibility';
 import { TIER_LABEL } from '../engine/levelGenerator';
 import { TIER_COLORS } from './LevelsScreen';
 import { LIQUID_COLORS } from '../constants/colors';
 import { ECONOMY } from '../constants/ads';
 import type { HintMove } from '../engine/hintSolver';
 import { countCompletedTubes, hasAnyValidMove } from '../engine/puzzleEngine';
-import type { ColorId, GameTheme, LevelConfig, Tube, VesselShape } from '../engine/types';
+import type { ColorId, GameMode, GameTheme, LevelConfig, Tube, VesselShape } from '../engine/types';
 
 export interface PourAnimation {
   id: number;
@@ -65,6 +66,7 @@ interface GameScreenProps {
   /** Index of the still-locked vine bottle, or -1. */
   vineLockedIndex: number;
   renderStyle: 'liquid' | 'balls';
+  gameMode: GameMode;
   vessel: VesselShape;
   onTubePress: (index: number) => void;
   onUndo: () => void;
@@ -161,6 +163,7 @@ export function GameScreen({
   pouring,
   vineLockedIndex,
   renderStyle,
+  gameMode,
   vessel,
   onTubePress,
   onUndo,
@@ -415,6 +418,7 @@ export function GameScreen({
                   shakeTrigger={shakeMap[idx] ?? 0}
                   colorblindMode={colorblindMode}
                   hiddenMode={levelConfig.special === 'hidden'}
+                  hiddenPeekSeed={hiddenPeekSeed(levelConfig.level, gameMode, idx)}
                   renderStyle={renderStyle}
                   vessel={vessel}
                   vine={levelConfig.special === 'vine' && levelConfig.vineTubeIndex === idx}
@@ -445,6 +449,7 @@ export function GameScreen({
               theme={theme}
               colorblindMode={colorblindMode}
               hiddenMode={levelConfig.special === 'hidden'}
+              hiddenPeekSeed={hiddenPeekSeed(levelConfig.level, gameMode, pouring.from)}
               renderStyle={renderStyle}
               vessel={vessel}
             />
@@ -788,6 +793,7 @@ function PourOverlay({
   theme,
   colorblindMode,
   hiddenMode,
+  hiddenPeekSeed,
   renderStyle,
   vessel,
 }: {
@@ -802,6 +808,7 @@ function PourOverlay({
   theme: GameTheme;
   colorblindMode: boolean;
   hiddenMode: boolean;
+  hiddenPeekSeed: string;
   renderStyle: 'liquid' | 'balls';
   vessel: VesselShape;
 }) {
@@ -1194,6 +1201,7 @@ function PourOverlay({
           drain={{ count: pouring.count, progress: streamProgress }}
           colorblindMode={colorblindMode}
           hiddenMode={hiddenMode}
+          hiddenPeekSeed={hiddenPeekSeed}
           renderStyle={renderStyle}
           vessel={vessel}
           disabled
