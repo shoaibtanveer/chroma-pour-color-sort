@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findSolutionPath, getBestHintMove } from '../src/engine/hintSolver';
+import { checkBoardStuck, findSolutionPath, getBestHintMove } from '../src/engine/hintSolver';
 import { generateLevel } from '../src/engine/levelGenerator';
 import {
   applyPour,
   calculateStars,
+  canonicalStateKey,
   canPour,
   isSolved,
   isTubeComplete,
@@ -540,4 +541,93 @@ test('hidden visibility derives from board state, so undo restores it', () => {
     [...hiddenVisibleIndices(reverted[0], seed)].sort(),
     before
   );
+});
+
+
+test('hint does not loop on partial pink pour (screenshot scenario)', () => {
+  // FROM bottle: 2 pink on top; HERE bottle: pink top, only 1 space.
+  // The old heuristic hint kept suggesting this partial pour back/forth.
+  const board = [
+    ['lime', 'cyan', 'rose', 'rose'],
+    ['lime', 'violet', 'rose'],
+    ['cyan', 'cyan', 'violet', 'violet'],
+    ['rose', 'violet', 'lime', 'cyan'],
+    ['lime'],
+    [],
+  ] as any;
+  // The tempting partial pour 0 -> 1 (2 rose into 1 space) must not be
+  // the hint when a better move exists.
+  const firstHint = getBestHintMove(board);
+  assert.ok(firstHint);
+  assert.notDeepEqual(firstHint, { from: 0, to: 1 });
+  let current = board;
+  const stack: string[] = [canonicalStateKey(current)];
+  const seen = new Set(stack);
+  for (let step = 0; step < 40 && !isSolved(current); step++) {
+    const hint = getBestHintMove(current, -1, {
+      avoidStateKeys: stack.slice(0, -1),
+    });
+    assert.ok(hint, `hint should exist at step ${step}`);
+    const out = applyPour(current, hint!.from, hint!.to);
+    assert.ok(out);
+    current = out!.nextTubes;
+    const key = canonicalStateKey(current);
+    assert.equal(seen.has(key), false, `hint looped back at step ${step}`);
+    seen.add(key);
+    stack.push(key);
+  }
+});
+
+test('following hints solves generated levels without state repeats', () => {
+  for (const level of [5, 10, 15, 20, 35, 40]) {
+    const config = generateLevel(level);
+    let board = config.tubes;
+    const stack: string[] = [canonicalStateKey(board)];
+    const seen = new Set(stack);
+    let steps = 0;
+    while (!isSolved(board) && steps < 80) {
+      const hint = getBestHintMove(board, -1, {
+        avoidStateKeys: stack.slice(0, -1),
+      });
+      assert.ok(hint, `level ${level}: hint missing at step ${steps}`);
+      const out = applyPour(board, hint!.from, hint!.to);
+      assert.ok(out);
+      board = out!.nextTubes;
+      const key = canonicalStateKey(board);
+      assert.equal(seen.has(key), false, `level ${level}: hint repeated a state`);
+      seen.add(key);
+      stack.push(key);
+      steps++;
+    }
+    assert.equal(isSolved(board), true, `level ${level}: hints did not solve`);
+    assert.ok(steps <= config.parMoves + 2, `level ${level}: hint path too long`);
+  }
+});
+
+test('dead-end detection: stuck, solvable, and hint explains by returning null', () => {
+  // No useful moves: every tube full, tops all differ from neighbours.
+  const dead = [
+    ['coral', 'sky', 'coral', 'sky'],
+    ['sky', 'coral', 'sky', 'coral'],
+    ['emerald', 'amber', 'emerald', 'amber'],
+    ['amber', 'emerald', 'amber', 'emerald'],
+  ] as any;
+  assert.equal(checkBoardStuck(dead), 'stuck');
+  assert.equal(getBestHintMove(dead), null);
+
+  // Legal moves exist but board is unsolvable (no empty tube, colours
+  // can only shuffle between two tubes and never complete).
+  const trap = [
+    ['coral', 'coral', 'sky'],
+    ['sky', 'sky', 'coral'],
+    ['emerald', 'emerald', 'emerald', 'emerald'],
+    ['amber', 'amber', 'amber'],
+  ] as any;
+  // amber has only 3 copies here by design of the trap; solver must not
+  // claim solvable.
+  assert.notEqual(checkBoardStuck(trap), 'solvable');
+
+  const fresh = generateLevel(35);
+  assert.equal(checkBoardStuck(fresh.tubes), 'solvable');
+  assert.ok(getBestHintMove(fresh.tubes));
 });

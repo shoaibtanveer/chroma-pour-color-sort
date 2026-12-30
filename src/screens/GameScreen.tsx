@@ -65,6 +65,8 @@ interface GameScreenProps {
   pouring: PourAnimation | null;
   /** Index of the still-locked vine bottle, or -1. */
   vineLockedIndex: number;
+  /** Solver-proven dead end (no useful moves / unsolvable). */
+  isStuck?: boolean;
   renderStyle: 'liquid' | 'balls';
   gameMode: GameMode;
   vessel: VesselShape;
@@ -162,6 +164,7 @@ export function GameScreen({
   statusBanner,
   pouring,
   vineLockedIndex,
+  isStuck = false,
   renderStyle,
   gameMode,
   vessel,
@@ -179,8 +182,11 @@ export function GameScreen({
   const boardMaxWidth = Math.min(windowWidth - 28, 480);
 
   const isDeadlocked = useMemo(
-    () => !winSummary && !pouring && !hasAnyValidMove(tubes, vineLockedIndex),
-    [tubes, winSummary, pouring, vineLockedIndex]
+    () =>
+      !winSummary &&
+      !pouring &&
+      (isStuck || !hasAnyValidMove(tubes, vineLockedIndex)),
+    [tubes, winSummary, pouring, vineLockedIndex, isStuck]
   );
   const completedCount = useMemo(() => countCompletedTubes(tubes), [tubes]);
 
@@ -364,7 +370,7 @@ export function GameScreen({
             >
               <Ionicons name="alert-circle" size={16} color={theme.danger} />
               <Text style={[styles.toastText, { color: theme.textPrimary }]}>
-                No moves left — tap Undo, Restart, or +1 Tube
+                No useful moves left — Undo, +1 Tube, or Restart
               </Text>
             </View>
           ) : statusBanner ? (
@@ -1334,7 +1340,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
+    // Extra top room: hint FROM/HERE pills sit above the first row and
+    // must never overlap the status/hint text above the board.
+    paddingTop: 34,
+    paddingBottom: 10,
   },
   tubeRow: {
     flexDirection: 'row',

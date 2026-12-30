@@ -8,7 +8,7 @@ import { Scenery } from './src/components/Scenery';
 import { VESSELS } from './src/constants/vessels';
 import { ECONOMY } from './src/constants/ads';
 import { THEMES } from './src/constants/themes';
-import { getBestHintMove, type HintMove } from './src/engine/hintSolver';
+import { checkBoardStuck, getBestHintMove, type HintMove } from './src/engine/hintSolver';
 import { generateDailyLevel, generateLevel, tierCoinMultiplier } from './src/engine/levelGenerator';
 import {
   addLives,
@@ -24,6 +24,7 @@ import { findNewAchievements } from './src/constants/achievements';
 import {
   applyPour,
   calculateStars,
+  canonicalStateKey,
   cloneTubes,
   countCompletedTubes,
   isSolved,
@@ -129,6 +130,9 @@ export default function App() {
   const [vineUnlocked, setVineUnlocked] = useState(false);
   const pourTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pourIdRef = useRef(0);
+  // Board states visited this attempt (stack, current last). Hints must
+  // never send the player back to one of these — that was the pink loop.
+  const visitedKeysRef = useRef<string[]>([]);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Rewarded ad preview modal
@@ -203,6 +207,7 @@ export default function App() {
       setVineUnlocked(false);
       setLevelConfig(cfg);
       setTubes(cloneTubes(cfg.tubes));
+      visitedKeysRef.current = [canonicalStateKey(cfg.tubes)];
       setHistory([]);
       setSelectedTube(null);
       setMoves(0);
@@ -391,6 +396,17 @@ export default function App() {
       ? levelConfig.vineTubeIndex
       : -1;
 
+  // Solver-proven dead end, checked after every move so the player is
+  // warned immediately instead of wandering into a silent trap.
+  const isStuck = React.useMemo(
+    () =>
+      !winSummary &&
+      !pouring &&
+      moves > 0 &&
+      checkBoardStuck(tubes, vineLockedIndex) === 'stuck',
+    [tubes, vineLockedIndex, winSummary, pouring, moves]
+  );
+
   const handleTubePress = useCallback(
     (index: number) => {
       if (winSummary || pouring) return;
@@ -459,6 +475,7 @@ export default function App() {
       if (pourTimerRef.current) clearTimeout(pourTimerRef.current);
       pourTimerRef.current = setTimeout(() => {
         setTubes(result.nextTubes);
+        visitedKeysRef.current = [...visitedKeysRef.current, canonicalStateKey(result.nextTubes)];
         setHistory((prev) => [...prev, result.move]);
         setMoves(nextMoves);
         if (result.completedTarget) {
@@ -501,6 +518,7 @@ export default function App() {
     setHistory((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
+      visitedKeysRef.current = visitedKeysRef.current.slice(0, -1);
       setTubes((currentTubes) => undoMove(currentTubes, last));
       setSelectedTube(null);
       setHint(null);
@@ -526,25 +544,40 @@ export default function App() {
         flashBanner('Unlocked +3 Undos!');
       },
     });
-  }, [executeUndo, flashBanner, freeUndosLeft, history.length, pouring, winSummary]);
+  }, [executeUndo, flashBanner, freeUndosLeft, history.length, isStuck, pouring, winSummary]);
 
-  const revealHint = useCallback(() => {
-    const move = getBestHintMove(tubes, vineLockedIndex);
+  const revealHint = useCallback((): boolean => {
+    if (isStuck) {
+      flashBanner('No useful moves left — Undo, +1 Tube, or Restart');
+      return false;
+    }
+    const avoid = visitedKeysRef.current.slice(0, -1);
+    const move = getBestHintMove(tubes, vineLockedIndex, { avoidStateKeys: avoid });
     if (!move) {
-      flashBanner('Try Undo or add an Extra Tube!');
-      return;
+      // Solvable only by going back, or not solvable within budget:
+      // explain instead of suggesting a looping move.
+      const anyMove = getBestHintMove(tubes, vineLockedIndex);
+      flashBanner(
+        anyMove
+          ? 'Only way forward is back — try Undo, then a different move'
+          : 'No useful moves left — Undo, +1 Tube, or Restart'
+      );
+      return false;
+    }
+    if (hint && hint.from === move.from && hint.to === move.to) {
+      return false; // same hint already shown; don't charge again
     }
     setHint(move);
     setSelectedTube(move.from);
     playSelectSound(state.soundEnabled);
     flashBanner('Pour from highlighted tube to target');
-  }, [flashBanner, state.soundEnabled, tubes, vineLockedIndex]);
+    return true;
+  }, [flashBanner, hint, isStuck, state.soundEnabled, tubes, vineLockedIndex]);
 
   const handleHint = useCallback(() => {
     if (winSummary || pouring) return;
     if (freeHintsLeft > 0) {
-      setFreeHintsLeft((n) => n - 1);
-      revealHint();
+      if (revealHint()) setFreeHintsLeft((n) => n - 1);
       return;
     }
     setPendingReward({
@@ -560,7 +593,11 @@ export default function App() {
     setPendingReward({
       label: '+1 Extra Empty Tube',
       onClaim: () => {
-        setTubes((prev) => [...prev, []]);
+        setTubes((prev) => {
+          const next = [...prev, []];
+          visitedKeysRef.current = [canonicalStateKey(next)];
+          return next;
+        });
         setExtraTubesAdded((n) => n + 1);
         setHint(null);
         playCoinSound(state.soundEnabled);
@@ -747,6 +784,7 @@ export default function App() {
               extraTubesAdded={extraTubesAdded}
               canUndo={history.length > 0}
               hint={hint}
+              isStuck={isStuck}
               shakeMap={shakeMap}
               coins={state.coins}
               lives={state.lives}
