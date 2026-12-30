@@ -1,6 +1,8 @@
 import { Icon as Ionicons } from '../components/Icon';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  Easing,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -82,9 +84,68 @@ export function LevelsScreen({
 
   const levels = Array.from({ length: maxShown }, (_, i) => i + 1);
 
-  // Dotted path between consecutive nodes.
-  const dots: Array<{ x: number; y: number; key: string; done: boolean }> = [];
+  // Progress line: segments from level 1 up to the highest unlocked level
+  // are drawn as a bright golden line so the player can see at a glance
+  // how far they have come; the path beyond stays dim and dotted.
+  const progressTo = Math.max(1, state.highestUnlocked);
+  const segments: Array<{
+    key: string;
+    cx: number;
+    cy: number;
+    length: number;
+    angle: number;
+    done: boolean;
+    order: number;
+  }> = [];
   for (let lvl = 1; lvl < maxShown; lvl++) {
+    const a = nodePos(lvl);
+    const b = nodePos(lvl + 1);
+    segments.push({
+      key: `seg-${lvl}`,
+      cx: (a.x + b.x) / 2,
+      cy: (a.y + b.y) / 2,
+      length: Math.hypot(b.x - a.x, b.y - a.y),
+      angle: Math.atan2(b.y - a.y, b.x - a.x),
+      done: lvl < progressTo,
+      order: lvl,
+    });
+  }
+  const doneCount = Math.max(0, progressTo - 1);
+
+  // Draw-in animation for the progress line + pulsing ring at current level.
+  const drawAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    drawAnim.setValue(0);
+    Animated.timing(drawAnim, {
+      toValue: 1,
+      duration: Math.min(1400, 350 + doneCount * 45),
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 900,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    pulse.start();
+    return () => pulse.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progressTo]);
+
+  // Dotted path between consecutive nodes (only beyond progress).
+  const dots: Array<{ x: number; y: number; key: string }> = [];
+  for (let lvl = Math.max(1, progressTo); lvl < maxShown; lvl++) {
     const a = nodePos(lvl);
     const b = nodePos(lvl + 1);
     for (let d = 1; d <= 5; d++) {
@@ -93,7 +154,6 @@ export function LevelsScreen({
         x: a.x + (b.x - a.x) * t,
         y: a.y + (b.y - a.y) * t,
         key: `${lvl}-${d}`,
-        done: lvl < state.highestUnlocked,
       });
     }
   }
@@ -129,6 +189,12 @@ export function LevelsScreen({
         <View style={styles.subHeader}>
           <LivesHearts theme={theme} lives={state.lives} msUntilNext={livesMsUntilNext} />
           <View style={styles.legend}>
+            <View style={styles.legendItem}>
+              <View style={styles.legendLine} />
+              <Text style={[styles.legendText, { color: theme.textMuted }]}>
+                LEVEL {progressTo} REACHED
+              </Text>
+            </View>
             {(Object.keys(TIER_COLORS) as DifficultyTier[]).map((tier) => (
               <View key={tier} style={styles.legendItem}>
                 <View style={[styles.legendDot, { backgroundColor: TIER_COLORS[tier] }]} />
@@ -155,12 +221,60 @@ export function LevelsScreen({
                 {
                   left: d.x - 3.5,
                   top: d.y - 3.5,
-                  backgroundColor: d.done ? theme.accent : theme.surfaceBorder,
-                  opacity: d.done ? 0.9 : 0.65,
+                  backgroundColor: theme.surfaceBorder,
+                  opacity: 0.65,
                 },
               ]}
             />
           ))}
+
+          {/* Bright progress line through completed levels */}
+          {segments
+            .filter((s) => s.done)
+            .map((s) => {
+              const start = doneCount > 0 ? (s.order - 1) / doneCount : 0;
+              const end = doneCount > 0 ? s.order / doneCount : 1;
+              const opacity = drawAnim.interpolate({
+                inputRange: [start, Math.min(1, start + 0.08)],
+                outputRange: [0, 1],
+                extrapolate: 'clamp',
+              });
+              const scaleX = drawAnim.interpolate({
+                inputRange: [start, end],
+                outputRange: [0.15, 1],
+                extrapolate: 'clamp',
+              });
+              return (
+                <React.Fragment key={s.key}>
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.progressGlow,
+                      {
+                        left: s.cx - s.length / 2,
+                        top: s.cy - 8,
+                        width: s.length,
+                        opacity: Animated.multiply(opacity, 0.35),
+                        transform: [{ rotate: `${s.angle}rad` }, { scaleX }],
+                      },
+                    ]}
+                  />
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.progressLine,
+                      {
+                        left: s.cx - s.length / 2,
+                        top: s.cy - 4,
+                        width: s.length,
+                        opacity,
+                        transform: [{ rotate: `${s.angle}rad` }, { scaleX }],
+                      },
+                    ]}
+                  />
+                </React.Fragment>
+              );
+            })}
 
           {levels.map((lvl) => {
             const unlocked = lvl <= state.highestUnlocked;
@@ -182,9 +296,43 @@ export function LevelsScreen({
                 }}
               >
                 {isCurrent && (
-                  <View style={styles.mascotWrap} pointerEvents="none">
-                    <Mascot theme={theme} size={40} />
-                  </View>
+                  <>
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.pulseRing,
+                        {
+                          width: size + 18,
+                          height: size + 18,
+                          borderRadius: (size + 18) / 2,
+                          left: -9,
+                          top: -9,
+                          borderColor: '#FFD166',
+                          opacity: pulseAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0.85, 0],
+                          }),
+                          transform: [
+                            {
+                              scale: pulseAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [1, 1.45],
+                              }),
+                            },
+                          ],
+                        },
+                      ]}
+                    />
+                    <View style={styles.flagWrap} pointerEvents="none">
+                      <View style={styles.flag}>
+                        <Text style={styles.flagText}>YOU ARE HERE · LEVEL {lvl}</Text>
+                      </View>
+                      <View style={styles.flagStem} />
+                    </View>
+                    <View style={styles.mascotWrap} pointerEvents="none">
+                      <Mascot theme={theme} size={40} />
+                    </View>
+                  </>
                 )}
                 <Pressable
                   disabled={!unlocked}
@@ -319,6 +467,7 @@ const styles = StyleSheet.create({
   legend: { flexDirection: 'row', gap: 10 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendDot: { width: 9, height: 9, borderRadius: 5 },
+  legendLine: { width: 18, height: 6, borderRadius: 3, backgroundColor: '#FFC93D' },
   legendText: { fontSize: 9, fontWeight: '900', letterSpacing: 0.4 },
   roundBtn: {
     width: 42,
@@ -340,6 +489,43 @@ const styles = StyleSheet.create({
   },
   starPillText: { fontSize: 14, fontWeight: '800' },
   pathDot: { position: 'absolute', width: 7, height: 7, borderRadius: 4 },
+  progressGlow: {
+    position: 'absolute',
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#FFD166',
+  },
+  progressLine: {
+    position: 'absolute',
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FFC93D',
+    borderWidth: 1,
+    borderColor: '#FFE29A',
+  },
+  pulseRing: {
+    position: 'absolute',
+    borderWidth: 3,
+    zIndex: 1,
+  },
+  flagWrap: {
+    position: 'absolute',
+    top: -98,
+    width: 176,
+    left: -51,
+    alignItems: 'center',
+    zIndex: 4,
+  },
+  flag: {
+    backgroundColor: '#FFC93D',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
+    borderWidth: 1.5,
+    borderColor: '#FFE29A',
+  },
+  flagText: { fontSize: 10, fontWeight: '900', color: '#5B3B00', letterSpacing: 0.5 },
+  flagStem: { width: 3, height: 10, backgroundColor: '#FFC93D' },
   mascotWrap: { position: 'absolute', top: -52, zIndex: 3 },
   node: {
     alignItems: 'center',
