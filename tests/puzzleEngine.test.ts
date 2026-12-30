@@ -261,8 +261,8 @@ test('big endgame boards scale up and stay valid (softened late-game ramp)', () 
 
 test('balls mode generates a normal solvable board', () => {
   const config = generateLevel(8, 'balls');
-  // Level 8 is Super Hard in the cycle: 6 base + 2 tier colours.
-  assert.equal(config.colorCount, 8);
+  // Level 8 is Super Hard in the cycle: 5 base + 2 tier colours.
+  assert.equal(config.colorCount, 7);
   const solution = findSolutionPath(config.tubes, 60000);
   assert.ok(solution && solution.length > 0);
   let board = config.tubes;
@@ -306,6 +306,30 @@ test('difficulty cycle repeats Normal, Normal, Hard, Super Hard', () => {
   assert.equal(tierCoinMultiplier('super-hard'), 2);
   // Daily Challenge stays Normal tier regardless of date.
   assert.equal(generateDailyLevel('2026-12-30').tier, 'normal');
+});
+
+test('whole-range balance: smooth curve, no spikes or trivial levels', () => {
+  // Sampled Classic levels: colours grow gradually, par stays in a
+  // fair band, and each cycle peaks at Hard/Super Hard.
+  const sample: Array<[number, number, number]> = [
+    // level, colours, empty tubes
+    [1, 2, 1], [5, 5, 1], [10, 6, 1], [15, 8, 1], [20, 10, 1],
+    [25, 8, 1], [30, 9, 1], [35, 10, 1], [40, 11, 1], [50, 10, 1],
+    [60, 12, 1], [80, 12, 1],
+  ];
+  for (const [level, colours, empty] of sample) {
+    const c = generateLevel(level);
+    assert.equal(c.colorCount, colours, `Level ${level} colours`);
+    assert.equal(c.emptyTubes, empty, `Level ${level} empty`);
+    assert.ok(c.parMoves >= 4 && c.parMoves <= 28, `Level ${level} par ${c.parMoves}`);
+  }
+  // No sudden par spike between neighbouring levels in 5..40.
+  let prev = generateLevel(5).parMoves;
+  for (let level = 6; level <= 40; level++) {
+    const par = generateLevel(level).parMoves;
+    assert.ok(Math.abs(par - prev) <= 6, `Par spike at level ${level}: ${prev} -> ${par}`);
+    prev = par;
+  }
 });
 
 test('hard and super-hard levels remain solvable by hintSolver', () => {

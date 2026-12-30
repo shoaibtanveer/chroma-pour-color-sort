@@ -48,20 +48,23 @@ function getLevelParams(level: number): {
   if (level <= 4) {
     return { colorCount: 4, emptyTubes: 2, scrambleSteps: 34, difficulty: 'medium' };
   }
-  if (level <= 6) {
+  // Whole-range balance audit 2026-12-30: the old ramp jumped a colour
+  // every ~3 levels early on (8 colours by level 8 Super Hard, par 21,
+  // then level 9 Normal dropped to par 13 — a spike then a cliff).
+  // Ramp now adds a colour every ~5-10 levels so Normal feels
+  // medium-easy, Hard hard-but-fair and Super Hard the peak of each
+  // 4-level cycle without sudden spikes. Level 29+ unchanged.
+  if (level <= 8) {
     return { colorCount: 5, emptyTubes: 1, scrambleSteps: 42, difficulty: 'medium' };
   }
-  if (level <= 9) {
+  if (level <= 12) {
     return { colorCount: 6, emptyTubes: 1, scrambleSteps: 54, difficulty: 'hard' };
   }
-  if (level <= 12) {
+  if (level <= 18) {
     return { colorCount: 7, emptyTubes: 1, scrambleSteps: 66, difficulty: 'hard' };
   }
-  if (level <= 18) {
-    return { colorCount: 8, emptyTubes: 1, scrambleSteps: 78, difficulty: 'hard' };
-  }
   if (level <= 28) {
-    return { colorCount: 9, emptyTubes: 1, scrambleSteps: 92, difficulty: 'expert' };
+    return { colorCount: 8, emptyTubes: 1, scrambleSteps: 78, difficulty: 'expert' };
   }
   // Late-game re-tuned 2026-12-30 to a middle ground: Level 35 at
   // 11 colours / 1 empty was a bit too hard, then 10 colours / 2 empty
@@ -346,7 +349,20 @@ export function generateLevel(
   // collapse in a handful of pours are rejected, so levels stay challenging
   // even though every board is guaranteed solvable by construction.
   const special = getSpecialKind(safeLevel);
-  const targetSolutionLength = Math.round(colorCount * 2.2);
+  // Balance rule (every level): estimate actual difficulty from the
+  // solver's shortest solution and pick the board CLOSEST to a target
+  // for that tier, instead of the hardest board found. Normal targets
+  // a medium-easy solve, Hard a bit longer, Super Hard the longest;
+  // specials and Challenge add a little, Relax (2 spares) less.
+  const targetSolutionLength = Math.max(
+    6,
+    Math.round(
+      colorCount * 2.1 +
+        (tier === 'super-hard' ? 4 : tier === 'hard' ? 2 : 0) +
+        (special ? 1 : 0) +
+        (mode === 'challenge' ? 1 : mode === 'relax' ? -2 : 0)
+    )
+  );
   // Cap solver effort on the biggest boards so generation stays snappy;
   // boards are solvable by construction regardless of solver success.
   const maxAttempts = colorCount >= 11 ? 14 : 40;
@@ -385,22 +401,19 @@ export function generateLevel(
       candidateVine = idx;
     }
 
-    // Late game (level 29+): pick the board CLOSEST to the target length
-    // instead of the hardest found, so mid/late levels stay fair.
-    const lateGame = safeLevel >= 29;
-    const better = lateGame
-      ? Math.abs(solutionLength - targetSolutionLength) <
-        Math.abs(bestSolutionLength - targetSolutionLength)
-      : solutionLength > bestSolutionLength;
+    // Every level: keep the board closest to the tier target length.
+    // Solver failures (length 0) only win if nothing else was found.
+    const better =
+      solutionLength > 0 &&
+      (bestSolutionLength <= 0 ||
+        Math.abs(solutionLength - targetSolutionLength) <
+          Math.abs(bestSolutionLength - targetSolutionLength));
     if (better || tubes.length === 0) {
       bestSolutionLength = solutionLength;
       tubes = candidate;
       vineTubeIndex = candidateVine;
     }
-    if (!lateGame && bestSolutionLength >= targetSolutionLength) {
-      break;
-    }
-    if (lateGame && bestSolutionLength === targetSolutionLength) {
+    if (bestSolutionLength === targetSolutionLength) {
       break;
     }
   }
