@@ -79,10 +79,20 @@ export type ScreenName = 'home' | 'game' | 'levels' | 'shop';
 
 export type GameMode = 'classic' | 'challenge' | 'relax' | 'balls';
 
+/** Separate level progression for one game mode. currentLevel is the
+ * frontier (next uncompleted level) and always equals highestUnlocked. */
+export interface ModeProgress {
+  currentLevel: number;
+  highestUnlocked: number;
+  levelStars: Record<number, number>;
+}
+
 export interface PersistedState {
   currentLevel: number;
   highestUnlocked: number;
   levelStars: Record<number, number>;
+  /** Per-mode progression; legacy fields above mirror Classic. */
+  modeProgress: Record<GameMode, ModeProgress>;
   coins: number;
   streak: number;
   lastCompletedDate: string | null;

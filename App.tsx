@@ -41,7 +41,8 @@ import type {
 } from './src/engine/types';
 import { GameScreen, pourDurationMs, type PourAnimation, type WinSummary } from './src/screens/GameScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
-import { LevelsScreen } from './src/screens/LevelsScreen';
+import { LevelsScreen, type MapArrival } from './src/screens/LevelsScreen';
+import { applyLevelWin, getModeProgress, withModeProgress } from './src/services/progress';
 import { SettingsModal } from './src/screens/SettingsModal';
 import { ShopScreen } from './src/screens/ShopScreen';
 import { initializeMobileAds } from './src/services/ads';
@@ -108,6 +109,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [livesModalOpen, setLivesModalOpen] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [mapArrival, setMapArrival] = useState<MapArrival | null>(null);
 
   // Active level state
   const [levelConfig, setLevelConfig] = useState<LevelConfig>(() => generateLevel(1));
@@ -154,7 +156,10 @@ export default function App() {
       }
       setState(loaded);
       setGameMode(loaded.selectedMode);
-      const initialCfg = generateLevel(loaded.currentLevel, loaded.selectedMode);
+      const initialCfg = generateLevel(
+        getModeProgress(loaded, loaded.selectedMode).currentLevel,
+        loaded.selectedMode
+      );
       setLevelConfig(initialCfg);
       setTubes(cloneTubes(initialCfg.tubes));
       setHydrated(true);
@@ -215,7 +220,7 @@ export default function App() {
     (levelNum: number, opts?: { bypassLives?: boolean }) => {
       // 0 lives blocks starting a new (uncompleted) level. Replaying a
       // completed level is always free.
-      const isReplay = (state.levelStars[levelNum] ?? 0) > 0;
+      const isReplay = (getModeProgress(state, gameMode).levelStars[levelNum] ?? 0) > 0;
       const regen = applyLivesRegen(state);
       if (!opts?.bypassLives && !isReplay && regen.lives <= 0) {
         setNowTick(Date.now());
@@ -223,10 +228,12 @@ export default function App() {
         return;
       }
       const cfg = generateLevel(levelNum, gameMode);
+      // Starting a level (incl. replaying an old one) never moves the
+      // mode frontier; only winning the frontier level advances it.
       persistUpdate((prev) => ({
         ...prev,
         ...applyLivesRegen(prev),
-        currentLevel: levelNum,
+        selectedMode: gameMode,
       }));
       loadBoard(cfg);
     },
@@ -250,7 +257,7 @@ export default function App() {
       startDaily();
       return;
     }
-    const isReplay = (state.levelStars[levelConfig.level] ?? 0) > 0;
+    const isReplay = (getModeProgress(state, gameMode).levelStars[levelConfig.level] ?? 0) > 0;
     if (moves === 0 || isReplay || winSummary) {
       startLevel(levelConfig.level, { bypassLives: true });
       return;
@@ -269,7 +276,7 @@ export default function App() {
         : 'Restarted — that was your last life!'
     );
     startLevel(levelConfig.level, { bypassLives: true });
-  }, [flashBanner, levelConfig.isDaily, levelConfig.level, moves, persistUpdate, startDaily, startLevel, state, winSummary]);
+  }, [flashBanner, gameMode, levelConfig.isDaily, levelConfig.level, moves, persistUpdate, startDaily, startLevel, state, winSummary]);
 
   const triggerShake = useCallback((index: number) => {
     setShakeMap((prev) => ({
@@ -305,10 +312,28 @@ export default function App() {
         newStreak: streakUpdate.streak,
       });
 
+      if (!isDaily) {
+        // Remember where the map line should animate to when the player
+        // taps Continue on the win modal.
+        const preview = applyLevelWin(
+          getModeProgress(state, gameMode),
+          levelConfig.level,
+          stars
+        );
+        setMapArrival({
+          mode: gameMode,
+          fromLevel: levelConfig.level,
+          toLevel: preview.frontierLevel,
+          celebrate: preview.newlyUnlocked,
+          nonce: Date.now(),
+        });
+      }
       persistUpdate((prev) => {
-        const prevBest = prev.levelStars[levelConfig.level] ?? 0;
-        const nextLevel = levelConfig.level + 1;
-        const next: PersistedState = {
+        const modeProgress = getModeProgress(prev, gameMode);
+        const winResult = isDaily
+          ? null
+          : applyLevelWin(modeProgress, levelConfig.level, stars);
+        let next: PersistedState = {
           ...prev,
           coins: prev.coins + baseCoins + starBonus + streakBonus,
           streak: streakUpdate.streak,
@@ -320,16 +345,10 @@ export default function App() {
             isDaily && !prev.dailyCompletedDates.includes(today)
               ? [...prev.dailyCompletedDates, today]
               : prev.dailyCompletedDates,
-          highestUnlocked: isDaily
-            ? prev.highestUnlocked
-            : Math.max(prev.highestUnlocked, nextLevel),
-          levelStars: isDaily
-            ? prev.levelStars
-            : {
-                ...prev.levelStars,
-                [levelConfig.level]: Math.max(prevBest, stars),
-              },
         };
+        if (winResult) {
+          next = withModeProgress(next, gameMode, winResult.progress);
+        }
         const newly = findNewAchievements(next);
         if (newly.length > 0) {
           next.achievementsUnlocked = [
@@ -358,6 +377,7 @@ export default function App() {
       persistUpdate,
       state.dailyCompletedDates,
       state.hapticsEnabled,
+      state.modeProgress,
       state.lastCompletedDate,
       state.soundEnabled,
       state.streak,
@@ -634,8 +654,13 @@ export default function App() {
     const runReset = async () => {
       await clearPersistedState();
       setState(DEFAULT_PERSISTED_STATE);
+      setGameMode('classic');
+      setMapArrival(null);
+      setWinSummary(null);
       setSettingsOpen(false);
-      startLevel(1);
+      const cfg = generateLevel(1, 'classic');
+      setLevelConfig(cfg);
+      setTubes(cloneTubes(cfg.tubes));
       setScreen('home');
     };
 
@@ -653,7 +678,24 @@ export default function App() {
         ]
       );
     }
-  }, [startLevel]);
+  }, []);
+
+  const handleSelectMode = useCallback(
+    (mode: GameMode) => {
+      playSelectSound(state.soundEnabled);
+      void triggerSelectHaptic(state.hapticsEnabled);
+      setGameMode(mode);
+      setMapArrival((prev) => (prev && prev.mode === mode ? prev : null));
+      persistUpdate((prev) => ({ ...prev, selectedMode: mode }));
+    },
+    [persistUpdate, state.hapticsEnabled, state.soundEnabled]
+  );
+
+  const playCurrentLevel = useCallback(() => {
+    playSelectSound(state.soundEnabled);
+    void triggerSelectHaptic(state.hapticsEnabled);
+    startLevel(getModeProgress(state, gameMode).currentLevel);
+  }, [gameMode, startLevel, state]);
 
   if (!hydrated) {
     return (
@@ -675,17 +717,8 @@ export default function App() {
               theme={theme}
               state={state}
               gameMode={gameMode}
-              onSelectMode={(mode) => {
-                playSelectSound(state.soundEnabled);
-                void triggerSelectHaptic(state.hapticsEnabled);
-                setGameMode(mode);
-                persistUpdate((prev) => ({ ...prev, selectedMode: mode }));
-              }}
-              onPlay={() => {
-                playSelectSound(state.soundEnabled);
-                void triggerSelectHaptic(state.hapticsEnabled);
-                startLevel(state.currentLevel);
-              }}
+              onSelectMode={handleSelectMode}
+              onPlay={playCurrentLevel}
               onPlayDaily={() => {
                 playSelectSound(state.soundEnabled);
                 void triggerSelectHaptic(state.hapticsEnabled);
@@ -733,7 +766,17 @@ export default function App() {
               onRestart={handleRestart}
               onBack={() => setScreen('home')}
               onOpenShop={handleOpenShop}
-              onNextLevel={() => (levelConfig.isDaily ? setScreen('home') : startLevel(levelConfig.level + 1))}
+              onNextLevel={() => {
+                if (levelConfig.isDaily) {
+                  setWinSummary(null);
+                  setScreen('home');
+                } else {
+                  // Show the snake map first: line advances to the new
+                  // level, then the player taps Play there.
+                  setWinSummary(null);
+                  setScreen('levels');
+                }
+              }}
               onDoubleRewardAd={handleWatchCoinsAd}
             />
             </ScreenTransition>
@@ -744,7 +787,11 @@ export default function App() {
             <LevelsScreen
               theme={theme}
               state={state}
+              gameMode={gameMode}
+              onSelectMode={handleSelectMode}
+              arrival={mapArrival}
               livesMsUntilNext={livesMsUntilNext}
+              onPlayCurrent={playCurrentLevel}
               onSelectLevel={(lvl) => startLevel(lvl)}
               onBack={() => setScreen('home')}
               onOpenShop={handleOpenShop}

@@ -11,7 +11,15 @@ export interface Achievement {
 }
 
 function threeStarCount(state: PersistedState): number {
-  return Object.values(state.levelStars).filter((s) => s >= 3).length;
+  const modes = state.modeProgress ? Object.values(state.modeProgress) : [];
+  if (modes.length === 0) {
+    return Object.values(state.levelStars).filter((s) => s >= 3).length;
+  }
+  return modes.reduce(
+    (sum, progress) =>
+      sum + Object.values(progress.levelStars).filter((s) => s >= 3).length,
+    0
+  );
 }
 
 export const ACHIEVEMENTS: Achievement[] = [

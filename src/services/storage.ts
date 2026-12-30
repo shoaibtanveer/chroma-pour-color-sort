@@ -1,5 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { GameMode, PersistedState, VesselShape } from '../engine/types';
+import {
+  createDefaultModeProgressMap,
+  normalizeModeProgressMap,
+} from './progress';
 
 const STORAGE_KEY = '@chroma_pour_state_v1';
 
@@ -7,6 +11,7 @@ export const DEFAULT_PERSISTED_STATE: PersistedState = {
   currentLevel: 1,
   highestUnlocked: 1,
   levelStars: {},
+  modeProgress: createDefaultModeProgressMap(),
   coins: 120,
   streak: 0,
   lastCompletedDate: null,
@@ -61,14 +66,23 @@ export async function loadPersistedState(): Promise<PersistedState> {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_PERSISTED_STATE;
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const modeProgress = normalizeModeProgressMap(parsed.modeProgress, {
+      currentLevel: parsed.currentLevel,
+      highestUnlocked: parsed.highestUnlocked,
+      levelStars: parsed.levelStars,
+    });
     return {
       ...DEFAULT_PERSISTED_STATE,
       ...parsed,
+      // Legacy top-level fields mirror Classic progression.
+      currentLevel: modeProgress.classic.currentLevel,
+      highestUnlocked: modeProgress.classic.highestUnlocked,
+      modeProgress,
       unlockedThemes:
         Array.isArray(parsed.unlockedThemes) && parsed.unlockedThemes.length > 0
           ? Array.from(new Set(['midnight', ...parsed.unlockedThemes]))
           : DEFAULT_PERSISTED_STATE.unlockedThemes,
-      levelStars: parsed.levelStars && typeof parsed.levelStars === 'object' ? parsed.levelStars : {},
+      levelStars: modeProgress.classic.levelStars,
       dailyCompletedDates: Array.isArray(parsed.dailyCompletedDates)
         ? parsed.dailyCompletedDates.filter((d): d is string => typeof d === 'string')
         : [],

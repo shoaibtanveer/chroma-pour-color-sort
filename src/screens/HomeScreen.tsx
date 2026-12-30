@@ -8,6 +8,7 @@ import { LivesHearts } from '../components/LivesHearts';
 import { Mascot } from '../components/Mascot';
 import { getDifficultyTier, TIER_LABEL } from '../engine/levelGenerator';
 import { TIER_COLORS } from './LevelsScreen';
+import { getModeProgress } from '../services/progress';
 import type { GameMode, GameTheme, PersistedState, Tube } from '../engine/types';
 
 interface HomeScreenProps {
@@ -53,8 +54,10 @@ export function HomeScreen({
   livesMsUntilNext,
   onLivesPress,
 }: HomeScreenProps) {
-  const nextTier = getDifficultyTier(state.currentLevel);
-  const totalStars = Object.values(state.levelStars).reduce((sum, s) => sum + s, 0);
+  const progress = getModeProgress(state, gameMode);
+  const nextTier = getDifficultyTier(progress.currentLevel);
+  const totalStars = Object.values(progress.levelStars).reduce((sum, s) => sum + s, 0);
+  const clearedInMode = Object.keys(progress.levelStars).length;
 
   return (
     <View style={styles.root}>
@@ -187,7 +190,7 @@ export function HomeScreen({
           >
             <Ionicons name="trophy" size={20} color={theme.success} />
             <Text style={[styles.statValue, { color: theme.textPrimary }]}>
-              {state.totalLevelsWon}
+              {clearedInMode}
             </Text>
             <Text style={[styles.statLabel, { color: theme.textMuted }]}>Cleared</Text>
           </View>
@@ -231,6 +234,14 @@ export function HomeScreen({
                 >
                   {mode.blurb}
                 </Text>
+                <Text
+                  style={[
+                    styles.modeLevel,
+                    { color: selected ? '#FFFFFF' : theme.accent },
+                  ]}
+                >
+                  Level {getModeProgress(state, mode.id).currentLevel}
+                </Text>
               </Pressable>
             );
           })}
@@ -255,7 +266,7 @@ export function HomeScreen({
             style={[styles.playButton, { shadowColor: theme.accentGlow }]}
           >
             <Ionicons name="play" size={22} color="#FFFFFF" />
-            <Text style={styles.playText}>Play Level {state.currentLevel}</Text>
+            <Text style={styles.playText}>Play Level {progress.currentLevel}</Text>
             <View style={[styles.tierChip, { backgroundColor: TIER_COLORS[nextTier] }]}>
               <Text style={styles.tierChipText}>{TIER_LABEL[nextTier]}</Text>
             </View>
@@ -496,6 +507,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
   },
+  modeLevel: { fontSize: 11, fontWeight: '900', marginTop: 2 },
   modeBlurb: {
     fontSize: 11,
     textAlign: 'center',

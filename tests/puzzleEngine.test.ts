@@ -342,3 +342,70 @@ test('lives regen, spend, refill and clock safety', () => {
   assert.equal(formatCountdown(29 * 60000 + 5000), '29:05');
   assert.equal(formatCountdown(0), '0:00');
 });
+
+import {
+  applyLevelWin,
+  createDefaultModeProgressMap,
+  getModeProgress,
+  normalizeModeProgressMap,
+  withModeProgress,
+} from '../src/services/progress';
+import type { PersistedState } from '../src/engine/types';
+
+test('per-mode progression: legacy save migrates to Classic only', () => {
+  const migrated = normalizeModeProgressMap(undefined, {
+    currentLevel: 6,
+    highestUnlocked: 6,
+    levelStars: { 1: 3, 2: 2, 3: 3, 4: 1, 5: 2 },
+  });
+  assert.equal(migrated.classic.currentLevel, 6);
+  assert.equal(migrated.classic.highestUnlocked, 6);
+  assert.equal(migrated.classic.levelStars[3], 3);
+  for (const mode of ['challenge', 'relax', 'balls'] as const) {
+    assert.equal(migrated[mode].currentLevel, 1);
+    assert.equal(migrated[mode].highestUnlocked, 1);
+    assert.deepEqual(migrated[mode].levelStars, {});
+  }
+});
+
+test('winning frontier unlocks next level; replay does not fake advance', () => {
+  const start = { currentLevel: 3, highestUnlocked: 3, levelStars: { 1: 3, 2: 2 } };
+  const win = applyLevelWin(start, 3, 2);
+  assert.equal(win.newlyUnlocked, true);
+  assert.equal(win.frontierLevel, 4);
+  assert.equal(win.progress.currentLevel, 4);
+  assert.equal(win.progress.highestUnlocked, 4);
+  assert.equal(win.progress.levelStars[3], 2);
+
+  // Replaying level 1 afterwards: stars improve, frontier stays at 4.
+  const replay = applyLevelWin(win.progress, 1, 3);
+  assert.equal(replay.newlyUnlocked, false);
+  assert.equal(replay.frontierLevel, 4);
+  assert.equal(replay.progress.currentLevel, 4);
+  assert.equal(replay.progress.levelStars[1], 3);
+});
+
+test('modes progress independently and legacy fields mirror Classic', () => {
+  const base = {
+    currentLevel: 1,
+    highestUnlocked: 1,
+    levelStars: {},
+    modeProgress: createDefaultModeProgressMap(),
+  } as unknown as PersistedState;
+
+  const classicWin = applyLevelWin(getModeProgress(base, 'classic'), 1, 3);
+  let state = withModeProgress(base, 'classic', classicWin.progress);
+  assert.equal(getModeProgress(state, 'classic').currentLevel, 2);
+  assert.equal(getModeProgress(state, 'challenge').currentLevel, 1);
+  assert.equal(state.currentLevel, 2); // legacy mirrors Classic
+
+  const challengeWin = applyLevelWin(getModeProgress(state, 'challenge'), 1, 1);
+  state = withModeProgress(state, 'challenge', challengeWin.progress);
+  assert.equal(getModeProgress(state, 'challenge').currentLevel, 2);
+  assert.equal(getModeProgress(state, 'classic').currentLevel, 2);
+  assert.equal(getModeProgress(state, 'classic').levelStars[1], 3);
+  assert.equal(getModeProgress(state, 'challenge').levelStars[1], 1);
+  assert.equal(getModeProgress(state, 'relax').currentLevel, 1);
+  assert.equal(getModeProgress(state, 'balls').currentLevel, 1);
+  assert.equal(state.currentLevel, 2);
+});

@@ -18,12 +18,33 @@ import {
   getSpecialKind,
   TIER_LABEL,
 } from '../engine/levelGenerator';
-import type { DifficultyTier, GameTheme, PersistedState } from '../engine/types';
+import type { DifficultyTier, GameMode, GameTheme, PersistedState } from '../engine/types';
+import { getModeProgress } from '../services/progress';
+import { LinearGradient } from 'expo-linear-gradient';
+
+export interface MapArrival {
+  mode: GameMode;
+  fromLevel: number;
+  toLevel: number;
+  celebrate: boolean;
+  nonce: number;
+}
+
+const MODE_TABS: Array<{ id: GameMode; label: string }> = [
+  { id: 'classic', label: 'Classic' },
+  { id: 'challenge', label: 'Challenge' },
+  { id: 'relax', label: 'Relax' },
+  { id: 'balls', label: 'Balls' },
+];
 
 interface LevelsScreenProps {
   theme: GameTheme;
   state: PersistedState;
+  gameMode: GameMode;
+  onSelectMode: (mode: GameMode) => void;
+  arrival: MapArrival | null;
   livesMsUntilNext: number;
+  onPlayCurrent: () => void;
   onSelectLevel: (level: number) => void;
   onBack: () => void;
   onOpenShop: () => void;
@@ -47,15 +68,21 @@ const STEP_Y = 96;
 export function LevelsScreen({
   theme,
   state,
+  gameMode,
+  onSelectMode,
+  arrival,
   livesMsUntilNext,
+  onPlayCurrent,
   onSelectLevel,
   onBack,
   onOpenShop,
 }: LevelsScreenProps) {
   const { width: windowWidth } = useWindowDimensions();
   const mapWidth = Math.min(windowWidth - 36, 480);
-  const maxShown = Math.max(40, state.highestUnlocked + 16);
-  const totalStars = Object.values(state.levelStars).reduce((sum, s) => sum + s, 0);
+  const progress = getModeProgress(state, gameMode);
+  const maxShown = Math.max(40, progress.highestUnlocked + 16);
+  const totalStars = Object.values(progress.levelStars).reduce((sum, s) => sum + s, 0);
+  const activeArrival = arrival && arrival.mode === gameMode ? arrival : null;
   const scrollRef = useRef<any>(null);
   const [viewportH, setViewportH] = useState(0);
 
@@ -71,23 +98,23 @@ export function LevelsScreen({
   // Centre the current level when the map opens.
   useEffect(() => {
     if (!viewportH) return;
-    const { y } = nodePos(state.currentLevel);
+    const { y } = nodePos(progress.currentLevel);
     const t = setTimeout(() => {
       scrollRef.current?.scrollTo({
         y: Math.max(0, y - viewportH / 2),
-        animated: false,
+        animated: !!activeArrival?.celebrate,
       });
     }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewportH]);
+  }, [viewportH, gameMode, progress.currentLevel, activeArrival?.nonce]);
 
   const levels = Array.from({ length: maxShown }, (_, i) => i + 1);
 
   // Progress line: segments from level 1 up to the highest unlocked level
   // are drawn as a bright golden line so the player can see at a glance
   // how far they have come; the path beyond stays dim and dotted.
-  const progressTo = Math.max(1, state.highestUnlocked);
+  const progressTo = Math.max(1, progress.highestUnlocked);
   const segments: Array<{
     key: string;
     cx: number;
@@ -141,7 +168,7 @@ export function LevelsScreen({
     pulse.start();
     return () => pulse.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progressTo]);
+  }, [progressTo, gameMode, activeArrival?.nonce]);
 
   // Dotted path between consecutive nodes (only beyond progress).
   const dots: Array<{ x: number; y: number; key: string }> = [];
@@ -173,7 +200,9 @@ export function LevelsScreen({
             <Ionicons name="chevron-back" size={22} color={theme.textPrimary} />
           </Pressable>
 
-          <Text style={[styles.title, { color: theme.textPrimary }]}>Levels</Text>
+          <Text style={[styles.title, { color: theme.textPrimary }]}>
+            {MODE_TABS.find((m) => m.id === gameMode)?.label} Levels
+          </Text>
 
           <View
             style={[
@@ -206,6 +235,44 @@ export function LevelsScreen({
           </View>
         </View>
 
+        <View style={styles.modeTabs}>
+          {MODE_TABS.map((mode) => {
+            const selected = mode.id === gameMode;
+            const modeLevel = getModeProgress(state, mode.id).currentLevel;
+            return (
+              <Pressable
+                key={mode.id}
+                onPress={() => onSelectMode(mode.id)}
+                accessibilityLabel={`Show ${mode.label} levels, currently level ${modeLevel}`}
+                style={[
+                  styles.modeTab,
+                  {
+                    backgroundColor: selected ? theme.accent : theme.surface,
+                    borderColor: selected ? theme.accent : theme.surfaceBorder,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeTabText,
+                    { color: selected ? '#FFFFFF' : theme.textPrimary },
+                  ]}
+                >
+                  {mode.label}
+                </Text>
+                <Text
+                  style={[
+                    styles.modeTabLevel,
+                    { color: selected ? '#EDEBFF' : theme.textMuted },
+                  ]}
+                >
+                  Lv {modeLevel}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         <ScrollView
           ref={scrollRef}
           showsVerticalScrollIndicator={false}
@@ -232,8 +299,19 @@ export function LevelsScreen({
           {segments
             .filter((s) => s.done)
             .map((s) => {
-              const start = doneCount > 0 ? (s.order - 1) / doneCount : 0;
-              const end = doneCount > 0 ? s.order / doneCount : 1;
+              // After a win, old segments are already there and only the
+              // newly unlocked segment draws in; otherwise draw whole line.
+              const isNewSegment =
+                !!activeArrival?.celebrate && s.order === activeArrival.fromLevel;
+              const alreadyThere = !!activeArrival?.celebrate && !isNewSegment;
+              const start = alreadyThere
+                ? 0
+                : isNewSegment
+                  ? 0.15
+                  : doneCount > 0
+                    ? (s.order - 1) / doneCount
+                    : 0;
+              const end = alreadyThere ? 0.01 : isNewSegment ? 0.95 : doneCount > 0 ? s.order / doneCount : 1;
               const opacity = drawAnim.interpolate({
                 inputRange: [start, Math.min(1, start + 0.08)],
                 outputRange: [0, 1],
@@ -277,9 +355,9 @@ export function LevelsScreen({
             })}
 
           {levels.map((lvl) => {
-            const unlocked = lvl <= state.highestUnlocked;
-            const stars = state.levelStars[lvl] ?? 0;
-            const isCurrent = lvl === state.currentLevel;
+            const unlocked = lvl <= progress.highestUnlocked;
+            const stars = progress.levelStars[lvl] ?? 0;
+            const isCurrent = lvl === progress.currentLevel;
             const tier = getDifficultyTier(lvl);
             const special = getSpecialKind(lvl);
             const { x, y } = nodePos(lvl);
@@ -330,8 +408,44 @@ export function LevelsScreen({
                       <View style={styles.flagStem} />
                     </View>
                     <View style={styles.mascotWrap} pointerEvents="none">
-                      <Mascot theme={theme} size={40} />
+                      <Mascot theme={theme} size={40} happy={!!activeArrival?.celebrate} />
                     </View>
+                    {!!activeArrival?.celebrate && (
+                      <>
+                        {[
+                          { left: -34, top: -18 },
+                          { left: size + 8, top: -24 },
+                          { left: -28, top: size - 6 },
+                          { left: size + 12, top: size - 14 },
+                          { left: size / 2 - 8, top: -44 },
+                        ].map((pos, i) => (
+                          <Animated.View
+                            key={i}
+                            pointerEvents="none"
+                            style={[
+                              styles.celebrationSparkle,
+                              pos,
+                              {
+                                opacity: pulseAnim.interpolate({
+                                  inputRange: [0, 0.5, 1],
+                                  outputRange: [0.25, 1, 0.25],
+                                }),
+                                transform: [
+                                  {
+                                    scale: pulseAnim.interpolate({
+                                      inputRange: [0, 0.5, 1],
+                                      outputRange: [0.7, 1.25, 0.7],
+                                    }),
+                                  },
+                                ],
+                              },
+                            ]}
+                          >
+                            <Ionicons name="sparkles" size={18} color="#FFD166" />
+                          </Animated.View>
+                        ))}
+                      </>
+                    )}
                   </>
                 )}
                 <Pressable
@@ -435,12 +549,78 @@ export function LevelsScreen({
         </ScrollView>
       </View>
 
+      <View style={styles.playBar}>
+        <Pressable
+          onPress={onPlayCurrent}
+          accessibilityLabel={`Play level ${progress.currentLevel}`}
+          style={({ pressed }) => [
+            styles.playPressable,
+            { transform: [{ scale: pressed ? 0.97 : 1 }] },
+          ]}
+        >
+          <LinearGradient
+            colors={theme.isDark ? ['#6C7BFF', '#9B6BFF'] : ['#FF6B57', '#FF9357']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.playButton, { shadowColor: theme.accentGlow }]}
+          >
+            <Ionicons name="play" size={22} color="#FFFFFF" />
+            <Text style={styles.playText}>Play Level {progress.currentLevel}</Text>
+            <View
+              style={[
+                styles.tierChip,
+                { backgroundColor: TIER_COLORS[getDifficultyTier(progress.currentLevel)] },
+              ]}
+            >
+              <Text style={styles.tierChipText}>
+                {TIER_LABEL[getDifficultyTier(progress.currentLevel)]}
+              </Text>
+            </View>
+          </LinearGradient>
+        </Pressable>
+      </View>
+
       <AdBanner theme={theme} adsRemoved={state.adsRemoved} onRemoveAdsPress={onOpenShop} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  modeTabs: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  modeTab: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  modeTabText: { fontSize: 12.5, fontWeight: '900' },
+  modeTabLevel: { fontSize: 10.5, fontWeight: '800', marginTop: 1 },
+  celebrationSparkle: { position: 'absolute', zIndex: 5 },
+  playBar: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    paddingBottom: 10,
+    maxWidth: 480,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  playPressable: { width: '100%' },
+  playButton: {
+    height: 58,
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  playText: { color: '#FFFFFF', fontSize: 20, fontWeight: '900' },
+  tierChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 },
+  tierChipText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
   root: { flex: 1 },
   container: {
     flex: 1,

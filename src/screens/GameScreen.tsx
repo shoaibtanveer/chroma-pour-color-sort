@@ -643,9 +643,7 @@ export function GameScreen({
                 style={styles.winPrimaryBtn}
               >
                 <Text style={styles.winPrimaryText}>
-                  {levelConfig.isDaily
-                    ? 'Back to Home'
-                    : `Next Level (${levelConfig.level + 1})`}
+                  {levelConfig.isDaily ? 'Back to Home' : 'Continue to Map'}
                 </Text>
                 <Ionicons name="arrow-forward" size={20} color="#052116" />
               </LinearGradient>
@@ -664,11 +662,18 @@ export function GameScreen({
               </Text>
             </Pressable>
 
-            <Pressable onPress={onRestart} hitSlop={8}>
-              <Text style={[styles.replayLink, { color: theme.textMuted }]}>
-                Replay Level
-              </Text>
-            </Pressable>
+            <View style={styles.winLinksRow}>
+              <Pressable onPress={onRestart} hitSlop={8}>
+                <Text style={[styles.replayLink, { color: theme.textMuted }]}>
+                  Replay Level
+                </Text>
+              </Pressable>
+              {!levelConfig.isDaily && (
+                <Pressable onPress={onBack} hitSlop={8}>
+                  <Text style={[styles.replayLink, { color: theme.textMuted }]}>Home</Text>
+                </Pressable>
+              )}
+            </View>
           </Animated.View>
         </View>
       </Modal>
@@ -1361,6 +1366,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  winLinksRow: { flexDirection: 'row', gap: 28, justifyContent: 'center' },
   winBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(5, 8, 22, 0.72)',
