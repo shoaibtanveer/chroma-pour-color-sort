@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import { Icon as Ionicons } from '../components/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useRef } from 'react';
 import {
@@ -369,11 +369,15 @@ export function GameScreen({
               </Text>
             </View>
           ) : (
-            <Text style={[styles.tipText, { color: theme.textMuted }]}>
-              {selectedTube !== null
-                ? 'Tap a matching color or empty tube to pour'
-                : 'Tap a tube to pick it up'}
-            </Text>
+            <HintText
+              key={selectedTube !== null ? 'pour' : 'pick'}
+              text={
+                selectedTube !== null
+                  ? 'Tap a matching color or empty tube to pour'
+                  : 'Tap a tube to pick it up'
+              }
+              color={theme.textMuted}
+            />
           )}
         </View>
 
@@ -424,6 +428,7 @@ export function GameScreen({
               streamProgress={streamProgress}
               fromPos={tubePos(pouring.from)}
               toPos={tubePos(pouring.to)}
+              targetTube={tubes[pouring.to]}
               boardW={boardW}
               tubeWidth={tubeWidth}
               tubeHeight={tubeHeight}
@@ -661,6 +666,28 @@ export function GameScreen({
   );
 }
 
+/** Single hint line; keyed by state so the old text unmounts before the
+ *  new one fades in — the two hints can never overlap. */
+function HintText({ text, color }: { text: string; color: string }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(opacity, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [opacity]);
+  return (
+    <Animated.Text
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      style={[styles.tipText, { color, opacity }]}
+    >
+      {text}
+    </Animated.Text>
+  );
+}
+
 function StarProgressBar({
   theme,
   moves,
@@ -707,7 +734,7 @@ function StarProgressBar({
           <Ionicons
             key={s}
             name={s <= starsLit ? 'star' : 'star-outline'}
-            size={15}
+            size={17}
             color={s <= starsLit ? '#FFD166' : theme.textMuted}
           />
         ))}
@@ -739,6 +766,7 @@ function PourOverlay({
   streamProgress,
   fromPos,
   toPos,
+  targetTube,
   boardW,
   tubeWidth,
   tubeHeight,
@@ -752,6 +780,7 @@ function PourOverlay({
   streamProgress: Animated.Value;
   fromPos: { x: number; y: number };
   toPos: { x: number; y: number };
+  targetTube: Tube;
   boardW: number;
   tubeWidth: number;
   tubeHeight: number;
@@ -938,13 +967,23 @@ function PourOverlay({
     settleP.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.985, 1] })
   );
 
-  // ---- Stream geometry: exact mouth lip -> exact target mouth centre ----
+  // ---- Stream geometry: mouth lip -> INSIDE target bottle ----
+  // Endpoint extends below the rim/neck down to the liquid surface inside
+  // the target bottle (mid-pour level), so the stream visibly pours INTO
+  // the bottle instead of landing on the cap. Splash sits at that surface.
   const spec = LIQUID_COLORS[pouring.color];
-  const sdx = targetMouth.x - P.x;
-  const sdy = targetMouth.y - P.y;
+  const segmentH = (tubeHeight - 16) / 4;
+  const surfaceLayers = Math.min(4, targetTube.length + pouring.count / 2);
+  const bottleBottomY = toPos.y + H - 15; // wrapper minus ground shadow
+  const streamEnd = {
+    x: targetMouth.x,
+    y: Math.max(targetMouth.y + 30, bottleBottomY - surfaceLayers * segmentH),
+  };
+  const sdx = streamEnd.x - P.x;
+  const sdy = streamEnd.y - P.y;
   const streamLen = Math.hypot(sdx, sdy);
   const streamAngle = (Math.atan2(sdy, sdx) * 180) / Math.PI;
-  const streamMid = { x: (P.x + targetMouth.x) / 2, y: (P.y + targetMouth.y) / 2 };
+  const streamMid = { x: (P.x + streamEnd.x) / 2, y: (P.y + streamEnd.y) / 2 };
   const streamOpacity = streamProgress.interpolate({
     inputRange: [0, 0.07, 0.86, 1],
     outputRange: [0, 1, 1, 0],
@@ -973,10 +1012,10 @@ function PourOverlay({
             style={{
               position: 'absolute',
               left: streamMid.x - streamLen / 2,
-              top: streamMid.y - 3.5,
+              top: streamMid.y - 5.5,
               width: streamLen,
-              height: 7,
-              borderRadius: 4,
+              height: 11,
+              borderRadius: 6,
               opacity: streamOpacity,
               transform: [
                 { translateY: streamWobble },
@@ -993,7 +1032,7 @@ function PourOverlay({
               colors={[spec.top, spec.main, spec.bottom]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
-              style={{ flex: 1, borderRadius: 4 }}
+              style={{ flex: 1, borderRadius: 6 }}
             />
           </Animated.View>
           {/* Bright core of the stream */}
@@ -1001,9 +1040,9 @@ function PourOverlay({
             style={{
               position: 'absolute',
               left: streamMid.x - streamLen / 2,
-              top: streamMid.y - 1.25,
+              top: streamMid.y - 2,
               width: streamLen,
-              height: 2.5,
+              height: 4,
               borderRadius: 2,
               backgroundColor: 'rgba(255,255,255,0.55)',
               opacity: streamOpacity,
@@ -1018,16 +1057,41 @@ function PourOverlay({
           <Animated.View
             style={{
               position: 'absolute',
-              left: targetMouth.x - 13,
-              top: targetMouth.y - 4,
-              width: 26,
-              height: 9,
+              left: streamEnd.x - 17,
+              top: streamEnd.y - 5,
+              width: 34,
+              height: 11,
               borderRadius: 99,
               backgroundColor: spec.main,
               opacity: streamOpacity,
               transform: [{ scaleX: splashScale }],
             }}
           />
+          {/* Splash droplets bouncing at the landing point */}
+          {[-14, -6, 5, 13].map((dx, i) => (
+            <Animated.View
+              key={`drop-${i}`}
+              style={{
+                position: 'absolute',
+                left: streamEnd.x + dx - 2.5,
+                top: streamEnd.y - 6,
+                width: 5,
+                height: 5,
+                borderRadius: 3,
+                backgroundColor: spec.top,
+                opacity: streamOpacity,
+                transform: [
+                  {
+                    translateY: streamProgress.interpolate({
+                      inputRange: [0, 0.3, 0.55, 0.8, 1],
+                      outputRange: [0, -9 - (i % 2) * 5, -2, -8, 0],
+                    }),
+                  },
+                  { scale: splashScale },
+                ],
+              }}
+            />
+          ))}
         </>
       )}
 
@@ -1111,6 +1175,7 @@ function PourOverlay({
           isSelected={false}
           highlight
           staticPose
+          liquidTilt={{ progress: tiltP, dir }}
           drain={{ count: pouring.count, progress: streamProgress }}
           colorblindMode={colorblindMode}
           hiddenMode={hiddenMode}
@@ -1129,6 +1194,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   container: {
+    zIndex: 2,
     flex: 1,
     paddingHorizontal: 14,
     paddingTop: 10,
@@ -1210,10 +1276,15 @@ const styles = StyleSheet.create({
   },
   starBarStars: {
     flexDirection: 'row',
-    gap: 2,
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+    backgroundColor: 'rgba(10,14,32,0.45)',
   },
   statusArea: {
-    minHeight: 38,
+    height: 38,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
