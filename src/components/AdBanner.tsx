@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import { Icon as Ionicons } from './Icon';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ADS_CONFIG, ECONOMY } from '../constants/ads';
