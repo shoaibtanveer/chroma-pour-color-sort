@@ -1,13 +1,14 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { RewardedAdModal } from './src/components/RewardedAdModal';
 import { ECONOMY } from './src/constants/ads';
 import { THEMES } from './src/constants/themes';
 import { getBestHintMove, type HintMove } from './src/engine/hintSolver';
-import { generateLevel } from './src/engine/levelGenerator';
+import { generateDailyLevel, generateLevel } from './src/engine/levelGenerator';
+import { findNewAchievements } from './src/constants/achievements';
 import {
   applyPour,
   calculateStars,
@@ -48,6 +49,7 @@ import {
 import {
   clearPersistedState,
   computeUpdatedStreak,
+  getTodayKey,
   DEFAULT_PERSISTED_STATE,
   loadPersistedState,
   savePersistedState,
@@ -104,6 +106,8 @@ export default function App() {
   const [shakeMap, setShakeMap] = useState<Record<number, number>>({});
   const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [achievementToast, setAchievementToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Rewarded ad preview modal
   const [pendingReward, setPendingReward] = useState<PendingReward | null>(null);
@@ -143,9 +147,7 @@ export default function App() {
     });
   }, []);
 
-  const startLevel = useCallback(
-    (levelNum: number) => {
-      const cfg = generateLevel(levelNum, gameMode);
+  const loadBoard = useCallback((cfg: LevelConfig) => {
       setLevelConfig(cfg);
       setTubes(cloneTubes(cfg.tubes));
       setHistory([]);
@@ -158,14 +160,24 @@ export default function App() {
       setShakeMap({});
       setWinSummary(null);
       setStatusBanner(null);
+      setScreen('game');
+  }, []);
+
+  const startLevel = useCallback(
+    (levelNum: number) => {
+      const cfg = generateLevel(levelNum, gameMode);
       persistUpdate((prev) => ({
         ...prev,
         currentLevel: levelNum,
       }));
-      setScreen('game');
+      loadBoard(cfg);
     },
-    [persistUpdate, gameMode]
+    [persistUpdate, gameMode, loadBoard]
   );
+
+  const startDaily = useCallback(() => {
+    loadBoard(generateDailyLevel(getTodayKey()));
+  }, [loadBoard]);
 
   const triggerShake = useCallback((index: number) => {
     setShakeMap((prev) => ({
@@ -177,8 +189,16 @@ export default function App() {
   const handleWin = useCallback(
     (finalMoves: number) => {
       const stars = calculateStars(finalMoves, levelConfig.parMoves);
-      const baseCoins = ECONOMY.LEVEL_WIN_BASE_COINS;
-      const starBonus = stars === 3 ? ECONOMY.THREE_STAR_BONUS : 0;
+      const isDaily = !!levelConfig.isDaily;
+      const today = getTodayKey();
+      const dailyFirstCompletion =
+        isDaily && !state.dailyCompletedDates.includes(today);
+      const baseCoins = isDaily
+        ? dailyFirstCompletion
+          ? ECONOMY.DAILY_CHALLENGE_COINS
+          : 0
+        : ECONOMY.LEVEL_WIN_BASE_COINS;
+      const starBonus = !isDaily && stars === 3 ? ECONOMY.THREE_STAR_BONUS : 0;
       const streakUpdate = computeUpdatedStreak(state.streak, state.lastCompletedDate);
       const streakBonus = streakUpdate.isFirstWinToday ? ECONOMY.DAILY_STREAK_BONUS : 0;
 
@@ -196,24 +216,54 @@ export default function App() {
       persistUpdate((prev) => {
         const prevBest = prev.levelStars[levelConfig.level] ?? 0;
         const nextLevel = levelConfig.level + 1;
-        return {
+        const next: PersistedState = {
           ...prev,
           coins: prev.coins + baseCoins + starBonus + streakBonus,
           streak: streakUpdate.streak,
           lastCompletedDate: streakUpdate.today,
-          totalLevelsWon: prev.totalLevelsWon + 1,
-          highestUnlocked: Math.max(prev.highestUnlocked, nextLevel),
-          levelStars: {
-            ...prev.levelStars,
-            [levelConfig.level]: Math.max(prevBest, stars),
-          },
+          totalLevelsWon: prev.totalLevelsWon + (isDaily ? 0 : 1),
+          challengeWins:
+            prev.challengeWins + (!isDaily && gameMode === 'challenge' ? 1 : 0),
+          dailyCompletedDates:
+            isDaily && !prev.dailyCompletedDates.includes(today)
+              ? [...prev.dailyCompletedDates, today]
+              : prev.dailyCompletedDates,
+          highestUnlocked: isDaily
+            ? prev.highestUnlocked
+            : Math.max(prev.highestUnlocked, nextLevel),
+          levelStars: isDaily
+            ? prev.levelStars
+            : {
+                ...prev.levelStars,
+                [levelConfig.level]: Math.max(prevBest, stars),
+              },
         };
+        const newly = findNewAchievements(next);
+        if (newly.length > 0) {
+          next.achievementsUnlocked = [
+            ...next.achievementsUnlocked,
+            ...newly.map((a) => a.id),
+          ];
+          // Toast after the win modal has had a moment on screen.
+          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = setTimeout(() => {
+            setAchievementToast(
+              newly.map((a) => `Achievement unlocked: ${a.title}`).join(' · ')
+            );
+            playCoinSound(state.soundEnabled);
+            setTimeout(() => setAchievementToast(null), 4200);
+          }, 1400);
+        }
+        return next;
       });
     },
     [
+      gameMode,
+      levelConfig.isDaily,
       levelConfig.level,
       levelConfig.parMoves,
       persistUpdate,
+      state.dailyCompletedDates,
       state.hapticsEnabled,
       state.lastCompletedDate,
       state.soundEnabled,
@@ -472,6 +522,12 @@ export default function App() {
                 void triggerSelectHaptic(state.hapticsEnabled);
                 startLevel(state.currentLevel);
               }}
+              onPlayDaily={() => {
+                playSelectSound(state.soundEnabled);
+                void triggerSelectHaptic(state.hapticsEnabled);
+                startDaily();
+              }}
+              dailyCompleted={state.dailyCompletedDates.includes(getTodayKey())}
               onOpenLevels={() => setScreen('levels')}
               onOpenShop={handleOpenShop}
               onOpenSettings={() => setSettingsOpen(true)}
@@ -502,10 +558,10 @@ export default function App() {
               onUndo={handleUndo}
               onHint={handleHint}
               onAddExtraTube={handleAddExtraTube}
-              onRestart={() => startLevel(levelConfig.level)}
+              onRestart={() => (levelConfig.isDaily ? startDaily() : startLevel(levelConfig.level))}
               onBack={() => setScreen('home')}
               onOpenShop={handleOpenShop}
-              onNextLevel={() => startLevel(levelConfig.level + 1)}
+              onNextLevel={() => (levelConfig.isDaily ? setScreen('home') : startLevel(levelConfig.level + 1))}
               onDoubleRewardAd={handleWatchCoinsAd}
             />
             </ScreenTransition>
@@ -534,6 +590,14 @@ export default function App() {
               onSelectOrUnlockTheme={handleSelectOrUnlockTheme}
             />
             </ScreenTransition>
+          )}
+
+          {achievementToast && (
+            <View style={[styles.toastWrap, { backgroundColor: theme.surfaceElevated, borderColor: theme.warning }]}>
+              <Text style={[styles.toastText, { color: theme.textPrimary }]}>
+                🏆 {achievementToast}
+              </Text>
+            </View>
           )}
 
           <SettingsModal
@@ -576,6 +640,23 @@ const styles = StyleSheet.create({
   },
   safe: {
     flex: 1,
+  },
+  toastWrap: {
+    position: 'absolute',
+    top: 54,
+    alignSelf: 'center',
+    maxWidth: '92%',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 99,
+    borderWidth: 1.5,
+    zIndex: 50,
+    elevation: 12,
+  },
+  toastText: {
+    fontSize: 13,
+    fontWeight: '800',
+    textAlign: 'center',
   },
   loading: {
     flex: 1,

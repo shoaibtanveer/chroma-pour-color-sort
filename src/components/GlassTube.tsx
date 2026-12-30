@@ -21,6 +21,8 @@ interface GlassTubeProps {
   isHintTarget?: boolean;
   shakeTrigger?: number;
   colorblindMode?: boolean;
+  /** Hidden-colours special level: layers below the top run show as "?". */
+  hiddenMode?: boolean;
   disabled?: boolean;
   onPress: () => void;
 }
@@ -35,6 +37,7 @@ export function GlassTube({
   isHintTarget = false,
   shakeTrigger = 0,
   colorblindMode = false,
+  hiddenMode = false,
   disabled = false,
   onPress,
 }: GlassTubeProps) {
@@ -148,6 +151,11 @@ export function GlassTube({
     : theme.tubeBorder;
 
   const topColorSpec = tube.length > 0 ? LIQUID_COLORS[tube[tube.length - 1]] : null;
+  // First index of the exposed top run; layers below it stay hidden.
+  let topRunStart = tube.length;
+  while (topRunStart > 0 && tube[topRunStart - 1] === tube[tube.length - 1]) {
+    topRunStart--;
+  }
 
   return (
     <Pressable
@@ -307,11 +315,16 @@ export function GlassTube({
               const isTop = idx === tube.length - 1;
               const sameAbove = !isTop && tube[idx + 1] === colorId;
               const sameBelow = !isBottom && tube[idx - 1] === colorId;
+              const isHidden = hiddenMode && idx < topRunStart;
 
               return (
                 <LinearGradient
                   key={`${idx}-${colorId}`}
-                  colors={[spec.top, spec.main, spec.bottom]}
+                  colors={
+                    isHidden
+                      ? ['#4A5068', '#343A50', '#232840']
+                      : [spec.top, spec.main, spec.bottom]
+                  }
                   start={{ x: 0.2, y: 0 }}
                   end={{ x: 0.85, y: 1 }}
                   style={[
@@ -335,7 +348,19 @@ export function GlassTube({
                       ]}
                     />
                   )}
-                  {colorblindMode && (
+                  {isHidden ? (
+                    <Text
+                      style={[
+                        styles.symbolText,
+                        {
+                          color: 'rgba(255,255,255,0.75)',
+                          fontSize: Math.max(12, Math.round(width * 0.3)),
+                        },
+                      ]}
+                    >
+                      ?
+                    </Text>
+                  ) : colorblindMode && (
                     <Text
                       style={[
                         styles.symbolText,

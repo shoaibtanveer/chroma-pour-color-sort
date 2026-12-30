@@ -238,11 +238,21 @@ export function GameScreen({
           <View style={styles.headerCenter}>
             <View style={styles.levelTitleRow}>
               <Text style={[styles.levelTitle, { color: theme.textPrimary }]}>
-                Level {levelConfig.level}
+                {levelConfig.isDaily ? 'Daily Challenge' : `Level ${levelConfig.level}`}
               </Text>
               <View style={[styles.diffDot, { backgroundColor: diffColor }]}>
                 <Text style={styles.diffText}>{levelConfig.difficulty.toUpperCase()}</Text>
               </View>
+              {levelConfig.special === 'hidden' && (
+                <View style={[styles.diffDot, { backgroundColor: '#9B6BFF' }]}>
+                  <Text style={[styles.diffText, { color: '#FFFFFF' }]}>? HIDDEN</Text>
+                </View>
+              )}
+              {levelConfig.isDaily && (
+                <View style={[styles.diffDot, { backgroundColor: theme.warning }]}>
+                  <Text style={styles.diffText}>+100 COINS</Text>
+                </View>
+              )}
             </View>
             <Text style={[styles.progressMeta, { color: theme.textMuted }]}>
               Moves {moves} · Par {levelConfig.parMoves} · {completedCount}/{levelConfig.colorCount} sorted
@@ -323,6 +333,7 @@ export function GameScreen({
                   isHintTarget={hint?.to === idx}
                   shakeTrigger={shakeMap[idx] ?? 0}
                   colorblindMode={colorblindMode}
+                  hiddenMode={levelConfig.special === 'hidden'}
                   disabled={!!winSummary}
                   onPress={() => onTubePress(idx)}
                 />
@@ -455,7 +466,9 @@ export function GameScreen({
             ]}
           >
             <Text style={[styles.winEyebrow, { color: theme.success }]}>
-              LEVEL {levelConfig.level} CLEARED
+              {levelConfig.isDaily
+                ? 'DAILY CHALLENGE COMPLETE'
+                : `LEVEL ${levelConfig.level} CLEARED`}
             </Text>
             <Text style={[styles.winTitle, { color: theme.textPrimary }]}>
               {winSummary?.stars === 3
@@ -519,7 +532,9 @@ export function GameScreen({
                 style={styles.winPrimaryBtn}
               >
                 <Text style={styles.winPrimaryText}>
-                  Next Level ({levelConfig.level + 1})
+                  {levelConfig.isDaily
+                    ? 'Back to Home'
+                    : `Next Level (${levelConfig.level + 1})`}
                 </Text>
                 <Ionicons name="arrow-forward" size={20} color="#052116" />
               </LinearGradient>

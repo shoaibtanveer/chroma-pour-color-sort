@@ -15,6 +15,8 @@ interface HomeScreenProps {
   onOpenSettings: () => void;
   gameMode: GameMode;
   onSelectMode: (mode: GameMode) => void;
+  onPlayDaily: () => void;
+  dailyCompleted: boolean;
 }
 
 const MODES: Array<{ id: GameMode; label: string; blurb: string; icon: string }> = [
@@ -39,6 +41,8 @@ export function HomeScreen({
   onOpenSettings,
   gameMode,
   onSelectMode,
+  onPlayDaily,
+  dailyCompleted,
 }: HomeScreenProps) {
   const totalStars = Object.values(state.levelStars).reduce((sum, s) => sum + s, 0);
 
@@ -268,6 +272,44 @@ export function HomeScreen({
           </Pressable>
         </View>
 
+        {/* Daily Challenge */}
+        <Pressable
+          onPress={onPlayDaily}
+          style={({ pressed }) => [
+            styles.dailyCard,
+            {
+              backgroundColor: theme.surfaceElevated,
+              borderColor: dailyCompleted ? theme.success : theme.warning,
+              opacity: pressed ? 0.88 : 1,
+            },
+          ]}
+          accessibilityLabel="Play today's Daily Challenge"
+        >
+          <View
+            style={[
+              styles.dailyIcon,
+              { backgroundColor: dailyCompleted ? theme.success : theme.warning },
+            ]}
+          >
+            <Ionicons
+              name={dailyCompleted ? 'checkmark' : 'sunny'}
+              size={20}
+              color="#171204"
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.dailyTitle, { color: theme.textPrimary }]}>
+              Daily Challenge
+            </Text>
+            <Text style={[styles.dailySub, { color: theme.textMuted }]}>
+              {dailyCompleted
+                ? 'Completed today — play again for practice'
+                : 'One board for everyone today · +100 coins'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={theme.textMuted} />
+        </Pressable>
+
         {/* How to play */}
         <View
           style={[
@@ -281,7 +323,8 @@ export function HomeScreen({
           <Text style={[styles.howText, { color: theme.textSecondary }]}>
             Tap a tube, then tap another tube to pour. You can only pour onto
             the same colour or into an empty tube. Sort every tube into a
-            single colour to win.
+            single colour to win. Every 5th level from level 10 is a Hidden
+            Colours level — layers below the top show as ? until exposed.
           </Text>
         </View>
       </ScrollView>
@@ -421,6 +464,29 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
     lineHeight: 14,
+  },
+  dailyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    padding: 14,
+  },
+  dailyIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dailyTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  dailySub: {
+    fontSize: 12,
+    marginTop: 1,
   },
   howCard: {
     borderRadius: 18,

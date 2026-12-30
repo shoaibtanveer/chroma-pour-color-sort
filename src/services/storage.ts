@@ -17,6 +17,9 @@ export const DEFAULT_PERSISTED_STATE: PersistedState = {
   soundEnabled: true,
   hapticsEnabled: true,
   colorblindMode: false,
+  dailyCompletedDates: [],
+  achievementsUnlocked: [],
+  challengeWins: 0,
 };
 
 export function getTodayKey(date = new Date()): string {
@@ -61,6 +64,16 @@ export async function loadPersistedState(): Promise<PersistedState> {
           ? Array.from(new Set(['midnight', ...parsed.unlockedThemes]))
           : DEFAULT_PERSISTED_STATE.unlockedThemes,
       levelStars: parsed.levelStars && typeof parsed.levelStars === 'object' ? parsed.levelStars : {},
+      dailyCompletedDates: Array.isArray(parsed.dailyCompletedDates)
+        ? parsed.dailyCompletedDates.filter((d): d is string => typeof d === 'string')
+        : [],
+      achievementsUnlocked: Array.isArray(parsed.achievementsUnlocked)
+        ? parsed.achievementsUnlocked.filter((a): a is string => typeof a === 'string')
+        : [],
+      challengeWins:
+        typeof parsed.challengeWins === 'number' && parsed.challengeWins >= 0
+          ? parsed.challengeWins
+          : 0,
     };
   } catch {
     return DEFAULT_PERSISTED_STATE;

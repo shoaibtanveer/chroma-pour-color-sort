@@ -125,3 +125,60 @@ test('calculateStars assigns 1..3 stars fairly', () => {
   assert.equal(calculateStars(13, 10), 2);
   assert.equal(calculateStars(30, 10), 1);
 });
+
+import { generateDailyLevel, getSpecialKind } from '../src/engine/levelGenerator';
+import { ACHIEVEMENTS, findNewAchievements } from '../src/constants/achievements';
+import { DEFAULT_PERSISTED_STATE } from '../src/services/storage';
+
+test('special hidden levels appear every 5th level from level 10', () => {
+  assert.equal(getSpecialKind(9), undefined);
+  assert.equal(getSpecialKind(10), 'hidden');
+  assert.equal(getSpecialKind(11), undefined);
+  assert.equal(getSpecialKind(15), 'hidden');
+  assert.equal(generateLevel(10).special, 'hidden');
+  assert.equal(generateLevel(12).special, undefined);
+});
+
+test('hidden special levels remain solvable by hintSolver', () => {
+  for (const level of [10, 15, 20]) {
+    const config = generateLevel(level);
+    const solution = findSolutionPath(config.tubes, 60000);
+    assert.ok(solution && solution.length > 0, `Level ${level} solver returned no path`);
+    let board = config.tubes;
+    for (const move of solution!) {
+      const next = applyPour(board, move.from, move.to);
+      assert.ok(next);
+      board = next.nextTubes;
+    }
+    assert.equal(isSolved(board), true, `Level ${level} solution did not solve board`);
+  }
+});
+
+test('daily challenge is deterministic per date and solvable', () => {
+  const a = generateDailyLevel('2026-12-30');
+  const b = generateDailyLevel('2026-12-30');
+  const c = generateDailyLevel('2026-12-31');
+  assert.deepEqual(a.tubes, b.tubes);
+  assert.notDeepEqual(a.tubes, c.tubes);
+  assert.equal(a.isDaily, true);
+  assert.equal(a.dailyDate, '2026-12-30');
+  const solution = findSolutionPath(a.tubes, 60000);
+  assert.ok(solution && solution.length > 0, 'Daily board should be solvable');
+});
+
+test('achievements unlock from persisted stats', () => {
+  const fresh = { ...DEFAULT_PERSISTED_STATE };
+  assert.equal(findNewAchievements(fresh).length, 0);
+  const progressed = {
+    ...DEFAULT_PERSISTED_STATE,
+    totalLevelsWon: 10,
+    challengeWins: 1,
+    dailyCompletedDates: ['2026-12-30'],
+  };
+  const ids = findNewAchievements(progressed).map((a) => a.id);
+  assert.ok(ids.includes('first-win'));
+  assert.ok(ids.includes('levels-10'));
+  assert.ok(ids.includes('challenge-win'));
+  assert.ok(ids.includes('daily-complete'));
+  assert.equal(ACHIEVEMENTS.length, 9);
+});

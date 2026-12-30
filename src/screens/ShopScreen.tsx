@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ACHIEVEMENTS } from '../constants/achievements';
 import { ECONOMY } from '../constants/ads';
 import { THEME_LIST } from '../constants/themes';
 import type { GameTheme, PersistedState, ThemeId } from '../engine/types';
@@ -124,6 +125,25 @@ export function ShopScreen({
           <Ionicons name="chevron-forward" size={20} color={theme.textMuted} />
         </Pressable>
 
+        {/* How coins work */}
+        <View
+          style={[
+            styles.infoCard,
+            { backgroundColor: theme.surface, borderColor: theme.surfaceBorder },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+            Earning coins
+          </Text>
+          <Text style={[styles.cardSub, { color: theme.textMuted }]}>
+            Win a level +{ECONOMY.LEVEL_WIN_BASE_COINS} · 3 stars +
+            {ECONOMY.THREE_STAR_BONUS} · first win each day +
+            {ECONOMY.DAILY_STREAK_BONUS} · Daily Challenge +
+            {ECONOMY.DAILY_CHALLENGE_COINS} · rewarded ad +
+            {ECONOMY.REWARDED_AD_COINS}. Spend coins on themes below.
+          </Text>
+        </View>
+
         {/* Themes */}
         <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
           Visual Themes
@@ -201,6 +221,61 @@ export function ShopScreen({
                   </View>
                 )}
               </Pressable>
+            );
+          })}
+        </View>
+        {/* Achievements */}
+        <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+          Achievements ({state.achievementsUnlocked.length}/{ACHIEVEMENTS.length})
+        </Text>
+        <View style={styles.themeList}>
+          {ACHIEVEMENTS.map((a) => {
+            const unlocked = state.achievementsUnlocked.includes(a.id);
+            const progress = Math.min(a.progress(state), a.target);
+            return (
+              <View
+                key={a.id}
+                style={[
+                  styles.themeCard,
+                  {
+                    backgroundColor: theme.surfaceElevated,
+                    borderColor: unlocked ? theme.warning : theme.surfaceBorder,
+                    borderWidth: unlocked ? 1.5 : 1,
+                    opacity: unlocked ? 1 : 0.75,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.achIcon,
+                    {
+                      backgroundColor: unlocked ? theme.warning : theme.surface,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={(unlocked ? a.icon : 'lock-closed') as never}
+                    size={20}
+                    color={unlocked ? '#171204' : theme.textMuted}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+                    {a.title}
+                  </Text>
+                  <Text style={[styles.cardSub, { color: theme.textMuted }]}>
+                    {a.description}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.achProgress,
+                    { color: unlocked ? theme.warning : theme.textMuted },
+                  ]}
+                >
+                  {unlocked ? 'DONE' : `${progress}/${a.target}`}
+                </Text>
+              </View>
             );
           })}
         </View>
@@ -343,6 +418,23 @@ const styles = StyleSheet.create({
   cardSub: {
     fontSize: 12,
     marginTop: 1,
+  },
+  infoCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+    gap: 4,
+  },
+  achIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  achProgress: {
+    fontSize: 12,
+    fontWeight: '900',
   },
   statusChip: {
     paddingHorizontal: 12,

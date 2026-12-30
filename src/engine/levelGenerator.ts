@@ -8,7 +8,7 @@ import {
   isTubeComplete,
   TUBE_CAPACITY,
 } from './puzzleEngine';
-import type { ColorId, GameMode, LevelConfig, Tube } from './types';
+import type { ColorId, GameMode, LevelConfig, SpecialKind, Tube } from './types';
 
 function createSeededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -207,7 +207,19 @@ function getHandcraftedLevel(level: number): LevelConfig | null {
   return null;
 }
 
-export function generateLevel(level: number, mode: GameMode = 'classic'): LevelConfig {
+/** Special levels: every 5th level from level 10 hides the colours below
+ * the top run of each tube (shown as "?") until they are exposed. The
+ * underlying board is generated exactly like a normal level, so it stays
+ * guaranteed solvable — only the information shown to the player changes. */
+export function getSpecialKind(level: number): SpecialKind | undefined {
+  return level >= 10 && level % 5 === 0 ? 'hidden' : undefined;
+}
+
+export function generateLevel(
+  level: number,
+  mode: GameMode = 'classic',
+  seedSalt = 0
+): LevelConfig {
   const safeLevel = Math.max(1, Math.floor(level));
   const handcrafted = getHandcraftedLevel(safeLevel);
   if (handcrafted) {
@@ -241,7 +253,7 @@ export function generateLevel(level: number, mode: GameMode = 'classic'): LevelC
   let bestSolutionLength = -1;
   for (let attempt = 0; attempt < 40; attempt++) {
     const modeSeed = mode === 'challenge' ? 424243 : mode === 'relax' ? 987654 : 1337;
-    const rng = createSeededRng(safeLevel * 7919 + attempt * 104729 + modeSeed);
+    const rng = createSeededRng(safeLevel * 7919 + attempt * 104729 + modeSeed + seedSalt);
     const chosenColors = shuffleArray(COLOR_ORDER, rng).slice(0, colorCount);
     const candidate = scrambleByReversePours(
       chosenColors,
@@ -278,5 +290,23 @@ export function generateLevel(level: number, mode: GameMode = 'classic'): LevelC
     emptyTubes,
     parMoves,
     difficulty,
+    special: getSpecialKind(safeLevel),
+  };
+}
+
+/** Daily Challenge: one date-seeded board per day, same for every player.
+ * Uses a fixed mid-game difficulty (level 12 params) with the date as seed,
+ * so it never interferes with normal level progression. */
+export function generateDailyLevel(dateKey: string): LevelConfig {
+  let hash = 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash = (Math.imul(hash, 31) + dateKey.charCodeAt(i)) >>> 0;
+  }
+  const cfg = generateLevel(12, 'classic', hash);
+  return {
+    ...cfg,
+    special: undefined,
+    isDaily: true,
+    dailyDate: dateKey,
   };
 }

@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdBanner } from '../components/AdBanner';
+import { getSpecialKind } from '../engine/levelGenerator';
 import type { GameTheme, PersistedState } from '../engine/types';
 
 interface LevelsScreenProps {
@@ -89,6 +90,11 @@ export function LevelsScreen({
                     >
                       {lvl}
                     </Text>
+                    {getSpecialKind(lvl) === 'hidden' && (
+                      <Text style={[styles.specialTag, { color: isCurrent ? theme.accentText : '#9B6BFF' }]}>
+                        ? HIDDEN
+                      </Text>
+                    )}
                     <View style={styles.miniStars}>
                       {[1, 2, 3].map((s) => (
                         <Ionicons
@@ -185,6 +191,11 @@ const styles = StyleSheet.create({
   cellNum: {
     fontSize: 19,
     fontWeight: '900',
+  },
+  specialTag: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.5,
   },
   miniStars: {
     flexDirection: 'row',

@@ -21,6 +21,8 @@ export interface PourMove {
   count: number;
 }
 
+export type SpecialKind = 'hidden';
+
 export interface LevelConfig {
   level: number;
   tubes: Tube[];
@@ -28,6 +30,12 @@ export interface LevelConfig {
   emptyTubes: number;
   parMoves: number;
   difficulty: 'easy' | 'medium' | 'hard' | 'expert';
+  /** Special mechanic for this level, if any (e.g. hidden colours). */
+  special?: SpecialKind;
+  /** True when this board is the Daily Challenge. */
+  isDaily?: boolean;
+  /** Date key (YYYY-MM-DD) for Daily Challenge boards. */
+  dailyDate?: string;
 }
 
 export type ThemeId = 'midnight' | 'sunrise' | 'ocean' | 'candy';
@@ -76,6 +84,12 @@ export interface PersistedState {
   soundEnabled: boolean;
   hapticsEnabled: boolean;
   colorblindMode: boolean;
+  /** Date keys (YYYY-MM-DD) on which the Daily Challenge was completed. */
+  dailyCompletedDates: string[];
+  /** Achievement ids the player has unlocked. */
+  achievementsUnlocked: string[];
+  /** Total wins in Challenge mode. */
+  challengeWins: number;
 }
 
 export type RewardType = 'undo' | 'hint' | 'extraTube' | 'coins' | 'themePreview';
