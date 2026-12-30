@@ -370,7 +370,7 @@ export function GameScreen({
             >
               <Ionicons name="alert-circle" size={16} color={theme.danger} />
               <Text style={[styles.toastText, { color: theme.textPrimary }]}>
-                No useful moves left — Undo, +1 Tube, or Restart
+                No useful moves left — Undo, watch ad for +1 Tube, or Restart
               </Text>
             </View>
           ) : statusBanner ? (
@@ -543,7 +543,7 @@ export function GameScreen({
               </Text>
             </View>
             <Ionicons name="add-circle" size={22} color={theme.success} />
-            <Text style={[styles.toolLabel, { color: theme.textSecondary }]}>+Tube</Text>
+            <Text style={[styles.toolLabel, { color: theme.textSecondary }]}>+Tube · Ad</Text>
           </Pressable>
 
           {/* Restart */}

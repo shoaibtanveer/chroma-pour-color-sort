@@ -90,6 +90,10 @@ export function RewardedAdModal({
             Reward: <Text style={{ color: theme.textPrimary, fontWeight: '800' }}>{rewardLabel}</Text>
           </Text>
 
+          <Text style={[styles.rewardLine, { color: theme.textMuted, fontSize: 12 }]}>
+            Watch the full ad to claim — closing early gives no reward.
+          </Text>
+
           {secondsLeft > 0 ? (
             <View style={[styles.waitBtn, { backgroundColor: theme.surfaceElevated }]}>
               <Text style={[styles.waitText, { color: theme.textMuted }]}>

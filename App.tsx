@@ -548,7 +548,7 @@ export default function App() {
 
   const revealHint = useCallback((): boolean => {
     if (isStuck) {
-      flashBanner('No useful moves left — Undo, +1 Tube, or Restart');
+      flashBanner('No useful moves left — Undo, watch ad for +1 Tube, or Restart');
       return false;
     }
     const avoid = visitedKeysRef.current.slice(0, -1);
@@ -560,7 +560,7 @@ export default function App() {
       flashBanner(
         anyMove
           ? 'Only way forward is back — try Undo, then a different move'
-          : 'No useful moves left — Undo, +1 Tube, or Restart'
+          : 'No useful moves left — Undo, watch ad for +1 Tube, or Restart'
       );
       return false;
     }
@@ -591,7 +591,7 @@ export default function App() {
   const handleAddExtraTube = useCallback(() => {
     if (extraTubesAdded >= ECONOMY.MAX_EXTRA_TUBES || winSummary || pouring) return;
     setPendingReward({
-      label: '+1 Extra Empty Tube',
+      label: '+1 Extra Empty Tube (watch ad to claim)',
       onClaim: () => {
         setTubes((prev) => {
           const next = [...prev, []];
