@@ -35,17 +35,18 @@ function getLevelParams(level: number): {
   scrambleSteps: number;
   difficulty: LevelConfig['difficulty'];
 } {
-  // Difficulty ramps fast: only level 1 is a gentle tutorial. From level 3
-  // there is a single empty tube, so every pour has to be planned, and the
-  // colour count climbs quickly (5 colours by level 5, 8 by level 13).
+  // Difficulty ramps fast, but early levels keep two empty tubes so a
+  // single wrong pour cannot dead-end the board while players are learning.
+  // From level 5 there is one empty tube, so every pour has to be planned,
+  // and the colour count climbs quickly (5 colours by level 5, 8 by 13).
   if (level <= 1) {
     return { colorCount: 2, emptyTubes: 1, scrambleSteps: 6, difficulty: 'easy' };
   }
   if (level <= 2) {
-    return { colorCount: 3, emptyTubes: 1, scrambleSteps: 18, difficulty: 'easy' };
+    return { colorCount: 3, emptyTubes: 2, scrambleSteps: 18, difficulty: 'easy' };
   }
   if (level <= 4) {
-    return { colorCount: 4, emptyTubes: 1, scrambleSteps: 30, difficulty: 'medium' };
+    return { colorCount: 4, emptyTubes: 2, scrambleSteps: 34, difficulty: 'medium' };
   }
   if (level <= 6) {
     return { colorCount: 5, emptyTubes: 1, scrambleSteps: 42, difficulty: 'medium' };
@@ -195,9 +196,10 @@ function getHandcraftedLevel(level: number): LevelConfig | null {
         ['sky', 'emerald', 'amber', 'sky'],
         ['amber', 'sky', 'emerald', 'amber'],
         [],
+        [],
       ],
       colorCount: 3,
-      emptyTubes: 1,
+      emptyTubes: 2,
       parMoves: 10,
       difficulty: 'easy',
     };
