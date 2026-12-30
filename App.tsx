@@ -16,6 +16,7 @@ import {
   undoMove,
 } from './src/engine/puzzleEngine';
 import type {
+  GameMode,
   LevelConfig,
   PersistedState,
   PourMove,
@@ -61,6 +62,7 @@ export default function App() {
   const [hydrated, setHydrated] = useState(false);
   const [state, setState] = useState<PersistedState>(DEFAULT_PERSISTED_STATE);
   const [screen, setScreen] = useState<ScreenName>('home');
+  const [gameMode, setGameMode] = useState<GameMode>('classic');
   const [returnScreen, setReturnScreen] = useState<ScreenName>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -118,7 +120,7 @@ export default function App() {
 
   const startLevel = useCallback(
     (levelNum: number) => {
-      const cfg = generateLevel(levelNum);
+      const cfg = generateLevel(levelNum, gameMode);
       setLevelConfig(cfg);
       setTubes(cloneTubes(cfg.tubes));
       setHistory([]);
@@ -137,7 +139,7 @@ export default function App() {
       }));
       setScreen('game');
     },
-    [persistUpdate]
+    [persistUpdate, gameMode]
   );
 
   const triggerShake = useCallback((index: number) => {
@@ -433,6 +435,8 @@ export default function App() {
             <HomeScreen
               theme={theme}
               state={state}
+              gameMode={gameMode}
+              onSelectMode={setGameMode}
               onPlay={() => startLevel(state.currentLevel)}
               onOpenLevels={() => setScreen('levels')}
               onOpenShop={handleOpenShop}

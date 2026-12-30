@@ -4,7 +4,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AdBanner } from '../components/AdBanner';
 import { GlassTube } from '../components/GlassTube';
-import type { GameTheme, PersistedState, Tube } from '../engine/types';
+import type { GameMode, GameTheme, PersistedState, Tube } from '../engine/types';
 
 interface HomeScreenProps {
   theme: GameTheme;
@@ -13,7 +13,15 @@ interface HomeScreenProps {
   onOpenLevels: () => void;
   onOpenShop: () => void;
   onOpenSettings: () => void;
+  gameMode: GameMode;
+  onSelectMode: (mode: GameMode) => void;
 }
+
+const MODES: Array<{ id: GameMode; label: string; blurb: string; icon: string }> = [
+  { id: 'classic', label: 'Classic', blurb: 'The normal game', icon: 'flask' },
+  { id: 'challenge', label: 'Challenge', blurb: 'More colours, 1 spare tube', icon: 'flame' },
+  { id: 'relax', label: 'Relax', blurb: 'Calm, 2 spare tubes', icon: 'leaf' },
+];
 
 const HERO_TUBES: Tube[] = [
   ['coral', 'coral', 'amber', 'amber'],
@@ -29,6 +37,8 @@ export function HomeScreen({
   onOpenLevels,
   onOpenShop,
   onOpenSettings,
+  gameMode,
+  onSelectMode,
 }: HomeScreenProps) {
   const totalStars = Object.values(state.levelStars).reduce((sum, s) => sum + s, 0);
 
@@ -153,6 +163,49 @@ export function HomeScreen({
             </Text>
             <Text style={[styles.statLabel, { color: theme.textMuted }]}>Cleared</Text>
           </View>
+        </View>
+
+        {/* Game mode selector */}
+        <View style={styles.modeRow}>
+          {MODES.map((mode) => {
+            const selected = gameMode === mode.id;
+            return (
+              <Pressable
+                key={mode.id}
+                onPress={() => onSelectMode(mode.id)}
+                style={[
+                  styles.modeCard,
+                  {
+                    backgroundColor: selected ? theme.accent : theme.surface,
+                    borderColor: selected ? theme.accent : theme.surfaceBorder,
+                  },
+                ]}
+                accessibilityLabel={`Select ${mode.label} mode`}
+              >
+                <Ionicons
+                  name={mode.icon as never}
+                  size={20}
+                  color={selected ? '#FFFFFF' : theme.textPrimary}
+                />
+                <Text
+                  style={[
+                    styles.modeLabel,
+                    { color: selected ? '#FFFFFF' : theme.textPrimary },
+                  ]}
+                >
+                  {mode.label}
+                </Text>
+                <Text
+                  style={[
+                    styles.modeBlurb,
+                    { color: selected ? '#EDEBFF' : theme.textMuted },
+                  ]}
+                >
+                  {mode.blurb}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         {/* Primary Play CTA */}
@@ -346,6 +399,28 @@ const styles = StyleSheet.create({
   statLabel: {
     fontSize: 11,
     fontWeight: '600',
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  modeCard: {
+    flex: 1,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    gap: 4,
+  },
+  modeLabel: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  modeBlurb: {
+    fontSize: 11,
+    textAlign: 'center',
+    lineHeight: 14,
   },
   howCard: {
     borderRadius: 18,

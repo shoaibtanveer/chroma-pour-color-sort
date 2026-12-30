@@ -8,7 +8,7 @@ import {
   isTubeComplete,
   TUBE_CAPACITY,
 } from './puzzleEngine';
-import type { ColorId, LevelConfig, Tube } from './types';
+import type { ColorId, GameMode, LevelConfig, Tube } from './types';
 
 function createSeededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -207,7 +207,7 @@ function getHandcraftedLevel(level: number): LevelConfig | null {
   return null;
 }
 
-export function generateLevel(level: number): LevelConfig {
+export function generateLevel(level: number, mode: GameMode = 'classic'): LevelConfig {
   const safeLevel = Math.max(1, Math.floor(level));
   const handcrafted = getHandcraftedLevel(safeLevel);
   if (handcrafted) {
@@ -217,7 +217,20 @@ export function generateLevel(level: number): LevelConfig {
     };
   }
 
-  const { colorCount, emptyTubes, scrambleSteps, difficulty } = getLevelParams(safeLevel);
+  const base = getLevelParams(safeLevel);
+  // Game modes: Challenge adds a colour and removes the spare tube;
+  // Relax keeps two empty tubes at every level for a calm game.
+  const colorCount =
+    mode === 'challenge' ? Math.min(10, base.colorCount + 1) : base.colorCount;
+  const emptyTubes =
+    mode === 'challenge' ? 1 : mode === 'relax' ? 2 : base.emptyTubes;
+  const scrambleSteps =
+    mode === 'challenge'
+      ? Math.round(base.scrambleSteps * 1.3)
+      : mode === 'relax'
+        ? Math.round(base.scrambleSteps * 0.8)
+        : base.scrambleSteps;
+  const difficulty = base.difficulty;
 
   // Generate several candidate boards and keep the hardest one: the board
   // whose shortest solution (from the hint solver) is longest. Boards that
@@ -227,7 +240,8 @@ export function generateLevel(level: number): LevelConfig {
   let tubes: Tube[] = [];
   let bestSolutionLength = -1;
   for (let attempt = 0; attempt < 40; attempt++) {
-    const rng = createSeededRng(safeLevel * 7919 + attempt * 104729 + 1337);
+    const modeSeed = mode === 'challenge' ? 424243 : mode === 'relax' ? 987654 : 1337;
+    const rng = createSeededRng(safeLevel * 7919 + attempt * 104729 + modeSeed);
     const chosenColors = shuffleArray(COLOR_ORDER, rng).slice(0, colorCount);
     const candidate = scrambleByReversePours(
       chosenColors,

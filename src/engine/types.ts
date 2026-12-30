@@ -60,6 +60,8 @@ export interface GameTheme {
 
 export type ScreenName = 'home' | 'game' | 'levels' | 'shop';
 
+export type GameMode = 'classic' | 'challenge' | 'relax';
+
 export interface PersistedState {
   currentLevel: number;
   highestUnlocked: number;
