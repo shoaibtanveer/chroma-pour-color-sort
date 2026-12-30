@@ -29,7 +29,7 @@ import type {
   Tube,
   VesselShape,
 } from './src/engine/types';
-import { GameScreen, type PourAnimation, type WinSummary } from './src/screens/GameScreen';
+import { GameScreen, pourDurationMs, type PourAnimation, type WinSummary } from './src/screens/GameScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LevelsScreen } from './src/screens/LevelsScreen';
 import { SettingsModal } from './src/screens/SettingsModal';
@@ -350,6 +350,7 @@ export default function App() {
         from: fromIndex,
         to: index,
         color: result.move.color,
+        count: result.move.count,
         sourceTube: [...tubes[fromIndex]],
       });
       playPourSound(state.soundEnabled, result.move.count);
@@ -375,8 +376,8 @@ export default function App() {
         if (isSolved(result.nextTubes)) {
           handleWin(nextMoves);
         }
-        pourTimerRef.current = setTimeout(() => setPouring(null), 170);
-      }, 440);
+        setPouring(null);
+      }, pourDurationMs(result.move.count));
     },
     [
       flashBanner,

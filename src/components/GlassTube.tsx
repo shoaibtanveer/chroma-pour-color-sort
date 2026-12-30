@@ -2,6 +2,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useRef } from 'react';
 import {
   Animated,
+  Easing,
   Pressable,
   StyleSheet,
   Text,
@@ -33,6 +34,14 @@ interface GlassTubeProps {
   vineLocked?: boolean;
   /** Hide the vessel (pour overlay clone is showing it instead). */
   ghost?: boolean;
+  /** Pour-overlay clone: no selection lift/tilt/shadow of its own. */
+  staticPose?: boolean;
+  /** Selected-style border/glow without the selection animation. */
+  highlight?: boolean;
+  /** Gradually drain the top `count` layers as progress goes 0 -> 1. */
+  drain?: { count: number; progress: Animated.Value };
+  /** Gradually fill `count` layers of `color` as progress goes 0 -> 1. */
+  incoming?: { color: import('../engine/types').ColorId; count: number; progress: Animated.Value };
   disabled?: boolean;
   onPress: () => void;
 }
@@ -53,6 +62,10 @@ export function GlassTube({
   vine = false,
   vineLocked = false,
   ghost = false,
+  staticPose = false,
+  highlight = false,
+  drain,
+  incoming,
   disabled = false,
   onPress,
 }: GlassTubeProps) {
@@ -76,39 +89,34 @@ export function GlassTube({
   const prevLength = useRef(tube.length);
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.spring(liftAnim, {
-        toValue: isSelected ? -22 : 0,
-        friction: 5,
-        tension: 140,
+    if (staticPose) return;
+    const anim = Animated.parallel([
+      Animated.timing(liftAnim, {
+        toValue: isSelected ? -14 : 0,
+        duration: isSelected ? 190 : 170,
+        easing: isSelected ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
         useNativeDriver: true,
       }),
-      Animated.spring(tiltAnim, {
+      Animated.timing(tiltAnim, {
         toValue: isSelected ? 1 : 0,
-        friction: 5,
-        tension: 140,
+        duration: 190,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-    ]).start();
-  }, [isSelected, liftAnim, tiltAnim]);
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [isSelected, staticPose, liftAnim, tiltAnim]);
 
   // Satisfying settle bounce when liquid lands in this tube (pour target),
   // and a gentle dip when liquid leaves it (pour source).
   useEffect(() => {
-    if (tube.length > prevLength.current) {
-      settleAnim.setValue(0.94);
+    if (tube.length > prevLength.current && !staticPose) {
+      settleAnim.setValue(0.985);
       Animated.spring(settleAnim, {
         toValue: 1,
-        friction: 3.5,
-        tension: 220,
-        useNativeDriver: true,
-      }).start();
-    } else if (tube.length < prevLength.current) {
-      settleAnim.setValue(1.03);
-      Animated.spring(settleAnim, {
-        toValue: 1,
-        friction: 5,
-        tension: 180,
+        friction: 7,
+        tension: 160,
         useNativeDriver: true,
       }).start();
     }
@@ -130,7 +138,7 @@ export function GlassTube({
   useEffect(() => {
     if (complete && !prevComplete.current) {
       Animated.sequence([
-        Animated.spring(popAnim, { toValue: 1.12, friction: 3.5, tension: 200, useNativeDriver: true }),
+        Animated.spring(popAnim, { toValue: 1.08, friction: 5, tension: 170, useNativeDriver: true }),
         Animated.spring(popAnim, { toValue: 1, friction: 4.5, tension: 150, useNativeDriver: true }),
       ]).start();
       sparkleAnim.setValue(0);
@@ -176,7 +184,7 @@ export function GlassTube({
 
   const borderColor = complete
     ? theme.success
-    : isSelected
+    : isSelected || highlight
     ? theme.tubeBorderSelected
     : isHintSource
     ? '#FFD166'
@@ -211,21 +219,14 @@ export function GlassTube({
         style={[
           styles.animatedWrap,
           {
-            opacity: ghost ? 0 : 1,
             transform: [
               { translateY: liftAnim },
               { translateX: shakeAnim },
-              {
-                rotate: tiltAnim.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: ['0deg', '-5deg'],
-                }),
-              },
               { scale: Animated.multiply(popAnim, settleAnim) },
               {
                 scale: tiltAnim.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [1, 1.045],
+                  outputRange: [1, 1.025],
                 }),
               },
             ],
@@ -301,7 +302,8 @@ export function GlassTube({
             />
           ))}
 
-        {/* Outer glow for selected or complete */}
+        {/* Vessel (hidden while the pour clone shows it; shadow remains) */}
+        <View style={{ alignItems: 'center', opacity: ghost ? 0 : 1 }}>
         {/* Bottle neck + rim */}
         <View
           style={[
@@ -339,14 +341,14 @@ export function GlassTube({
               borderTopRightRadius: geo.topR,
               borderBottomLeftRadius: bottomRadius,
               borderBottomRightRadius: bottomRadius,
-              borderWidth: isSelected || complete || isHintSource || isHintTarget ? 2.5 : 1.75,
+              borderWidth: isSelected || highlight || complete || isHintSource || isHintTarget ? 2.5 : 1.75,
               shadowColor: complete
                 ? theme.success
-                : isSelected && topColorSpec
+                : (isSelected || highlight) && topColorSpec
                 ? topColorSpec.main
                 : '#000',
-              shadowOpacity: isSelected || complete ? 0.5 : 0.25,
-              shadowRadius: isSelected || complete ? 12 : 6,
+              shadowOpacity: isSelected || highlight || complete ? 0.5 : 0.25,
+              shadowRadius: isSelected || highlight || complete ? 12 : 6,
             },
           ]}
         >
@@ -367,10 +369,50 @@ export function GlassTube({
               const sameAbove = !isTop && tube[idx + 1] === colorId;
               const sameBelow = !isBottom && tube[idx - 1] === colorId;
               const isHidden = hiddenMode && idx < topRunStart;
+              // Gradual drain of the pouring run (top `drain.count` layers).
+              const drainStart = drain ? tube.length - drain.count : tube.length;
+              const isDraining = !!drain && idx >= drainStart;
+              const segH = segmentHeight + (sameBelow ? 1 : 0);
+              const drainHeight =
+                isDraining && renderStyle === 'liquid'
+                  ? drain!.progress.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [segH, 0],
+                    })
+                  : segH;
+              // Balls leave top-first: each ball shrinks as its turn comes.
+              const ballScale = (() => {
+                if (!isDraining || renderStyle !== 'balls' || !drain) return 1;
+                const j = idx - drainStart; // 0 = bottom of pouring run
+                const n = drain.count;
+                const start = (n - j - 1) / n;
+                const end = (n - j) / n;
+                return drain.progress.interpolate({
+                  inputRange: [0, start, end, 1].filter(
+                    (v, i, a) => i === 0 || v > a[i - 1]
+                  ),
+                  outputRange: [1, 1, 0.15, 0.15].slice(
+                    0,
+                    [0, start, end, 1].filter((v, i, a) => i === 0 || v > a[i - 1]).length
+                  ),
+                });
+              })();
 
               return (
-                <LinearGradient
+                <Animated.View
                   key={`${idx}-${colorId}`}
+                  style={{
+                    width: '100%',
+                    height: drainHeight,
+                    marginTop: sameAbove ? -1 : 0,
+                    overflow: 'hidden',
+                    borderBottomLeftRadius: isBottom ? bottomRadius - 4 : 0,
+                    borderBottomRightRadius: isBottom ? bottomRadius - 4 : 0,
+                    borderTopLeftRadius: isTop ? 5 : 0,
+                    borderTopRightRadius: isTop ? 5 : 0,
+                  }}
+                >
+                <LinearGradient
                   colors={
                     renderStyle === 'balls'
                       ? ['transparent', 'transparent', 'transparent']
@@ -383,8 +425,8 @@ export function GlassTube({
                   style={[
                     styles.liquidSegment,
                     {
-                      height: segmentHeight + (sameBelow ? 1 : 0),
-                      marginTop: sameAbove ? -1 : 0,
+                      flex: 1,
+                      width: '100%',
                       borderBottomLeftRadius: isBottom ? bottomRadius - 4 : 0,
                       borderBottomRightRadius: isBottom ? bottomRadius - 4 : 0,
                       borderTopLeftRadius: isTop ? 5 : 0,
@@ -419,6 +461,7 @@ export function GlassTube({
                     />
                   )}
                   {renderStyle === 'balls' && (
+                    <Animated.View style={{ transform: [{ scale: ballScale }] }}>
                     <LinearGradient
                       colors={
                         isHidden
@@ -465,6 +508,7 @@ export function GlassTube({
                         </Text>
                       )}
                     </LinearGradient>
+                    </Animated.View>
                   )}
                   {renderStyle === 'liquid' && isHidden ? (
                     <Text
@@ -492,8 +536,90 @@ export function GlassTube({
                     </Text>
                   )}
                 </LinearGradient>
+                </Animated.View>
               );
             })}
+            {/* Gradual incoming fill while a pour lands in this tube */}
+            {incoming && renderStyle === 'liquid' && (
+              <Animated.View
+                style={{
+                  width: '100%',
+                  overflow: 'hidden',
+                  borderTopLeftRadius: 5,
+                  borderTopRightRadius: 5,
+                  height: incoming.progress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, incoming.count * segmentHeight],
+                  }),
+                }}
+              >
+                <LinearGradient
+                  colors={[
+                    LIQUID_COLORS[incoming.color].top,
+                    LIQUID_COLORS[incoming.color].main,
+                    LIQUID_COLORS[incoming.color].bottom,
+                  ]}
+                  start={{ x: 0.2, y: 0 }}
+                  end={{ x: 0.85, y: 1 }}
+                  style={{ flex: 1, width: '100%' }}
+                >
+                  <View
+                    style={[
+                      styles.meniscus,
+                      { backgroundColor: 'rgba(255,255,255,0.42)' },
+                    ]}
+                  />
+                </LinearGradient>
+              </Animated.View>
+            )}
+            {incoming &&
+              renderStyle === 'balls' &&
+              Array.from({ length: incoming.count }, (_, i) => {
+                const n = incoming.count;
+                const spec = LIQUID_COLORS[incoming.color];
+                const size = Math.min(width - 13, segmentHeight - 3);
+                return (
+                  <View
+                    key={`in-${i}`}
+                    style={{
+                      height: segmentHeight,
+                      width: '100%',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Animated.View
+                      style={{
+                        opacity: incoming.progress.interpolate({
+                          inputRange: [i / n, Math.min(1, (i + 0.55) / n)],
+                          outputRange: [0, 1],
+                          extrapolate: 'clamp',
+                        }),
+                        transform: [
+                          {
+                            translateY: incoming.progress.interpolate({
+                              inputRange: [i / n, Math.min(1, (i + 0.55) / n)],
+                              outputRange: [-segmentHeight * 0.9, 0],
+                              extrapolate: 'clamp',
+                            }),
+                          },
+                        ],
+                      }}
+                    >
+                      <LinearGradient
+                        colors={[spec.top, spec.main, spec.bottom]}
+                        start={{ x: 0.2, y: 0 }}
+                        end={{ x: 0.85, y: 1 }}
+                        style={{
+                          width: size,
+                          height: size,
+                          borderRadius: 99,
+                        }}
+                      />
+                    </Animated.View>
+                  </View>
+                );
+              })}
           </View>
 
           {/* Glass specular vertical highlight */}
@@ -602,6 +728,8 @@ export function GlassTube({
           </Animated.View>
         )}
 
+        </View>
+
         {/* Ground shadow */}
         <View
           style={[
@@ -609,7 +737,7 @@ export function GlassTube({
             {
               width: width * 0.72,
               backgroundColor: theme.isDark ? 'rgba(0,0,0,0.4)' : 'rgba(40,30,70,0.14)',
-              opacity: isSelected ? 0.25 : 0.7,
+              opacity: staticPose ? 0 : ghost ? 0.3 : isSelected ? 0.25 : 0.7,
             },
           ]}
         />
@@ -617,6 +745,19 @@ export function GlassTube({
     </Pressable>
   );
 }
+
+
+/** Exact rendered height of a GlassTube wrapper for a given vessel skin.
+ *  paddingTop 22 + lip + neck + body + stem + shadow (7 + 6). */
+export function vesselWrapperHeight(height: number, vessel: VesselShape = 'classic'): number {
+  const neckH = vessel === 'soda' ? 20 : vessel === 'jar' ? 10 : vessel === 'goblet' ? 8 : 13;
+  const lipH = (vessel === 'jar' ? 11 : 8) - 2;
+  const stemH = vessel === 'goblet' ? 16 : 0;
+  return 22 + lipH + (neckH - 2) + (height - stemH) + (stemH > 0 ? stemH - 1 : 0) + 13;
+}
+
+/** Mouth (lip centre) offset from the wrapper's top-left corner. */
+export const MOUTH_OFFSET_Y = 26;
 
 const BUBBLES = [
   { x: 18, y: 58, s: 4 },

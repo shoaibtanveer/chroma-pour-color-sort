@@ -3,6 +3,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
+  Easing,
   Modal,
   Pressable,
   StyleSheet,
@@ -12,7 +13,7 @@ import {
 } from 'react-native';
 import { AdBanner } from '../components/AdBanner';
 import { ConfettiBurst } from '../components/ConfettiBurst';
-import { GlassTube } from '../components/GlassTube';
+import { GlassTube, MOUTH_OFFSET_Y, vesselWrapperHeight } from '../components/GlassTube';
 import { Mascot } from '../components/Mascot';
 import { LIQUID_COLORS } from '../constants/colors';
 import { ECONOMY } from '../constants/ads';
@@ -25,6 +26,7 @@ export interface PourAnimation {
   from: number;
   to: number;
   color: ColorId;
+  count: number;
   sourceTube: Tube;
 }
 
@@ -209,7 +211,7 @@ export function GameScreen({
   }, [tubes.length, boardMaxWidth, windowHeight]);
 
   // Board geometry for the pour overlay (deterministic, no measuring).
-  const tubeTotalH = tubeHeight + 52;
+  const tubeTotalH = vesselWrapperHeight(tubeHeight, vessel);
   const boardW = Math.max(...rows.map((r) => r.length)) * (tubeWidth + gap) - gap;
   const boardH = rows.length * tubeTotalH + (rows.length - 1) * 12;
   const tubePos = (idx: number) => {
@@ -226,18 +228,8 @@ export function GameScreen({
     return { x: 0, y: 0 };
   };
 
-  const pourProgress = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!pouring) return;
-    pourProgress.setValue(0);
-    const anim = Animated.timing(pourProgress, {
-      toValue: 1,
-      duration: 600,
-      useNativeDriver: true,
-    });
-    anim.start();
-    return () => anim.stop();
-  }, [pouring, pourProgress]);
+  // Shared stream progress: overlay drives it, target tube fills from it.
+  const streamProgress = useRef(new Animated.Value(0)).current;
 
   const diffColor =
     levelConfig.difficulty === 'easy'
@@ -414,6 +406,11 @@ export function GameScreen({
                   vine={levelConfig.special === 'vine' && levelConfig.vineTubeIndex === idx}
                   vineLocked={vineLockedIndex === idx}
                   ghost={pouring?.from === idx}
+                  incoming={
+                    pouring?.to === idx
+                      ? { color: pouring.color, count: pouring.count, progress: streamProgress }
+                      : undefined
+                  }
                   disabled={!!winSummary || !!pouring}
                   onPress={() => onTubePress(idx)}
                 />
@@ -424,9 +421,10 @@ export function GameScreen({
             <PourOverlay
               key={pouring.id}
               pouring={pouring}
-              progress={pourProgress}
+              streamProgress={streamProgress}
               fromPos={tubePos(pouring.from)}
               toPos={tubePos(pouring.to)}
+              boardW={boardW}
               tubeWidth={tubeWidth}
               tubeHeight={tubeHeight}
               theme={theme}
@@ -718,11 +716,30 @@ function StarProgressBar({
   );
 }
 
+/** Phased pour timeline (ms). Phases overlap slightly so motion never
+ *  stops dead between lift/travel/tilt/stream/return. */
+export function pourTimeline(count: number) {
+  const streamDur = Math.min(540, 320 + 70 * Math.max(0, count - 1));
+  const lift = { delay: 0, dur: 140 };
+  const travel = { delay: 70, dur: 240 };
+  const tilt = { delay: 280, dur: 220 };
+  const stream = { delay: 480, dur: streamDur };
+  const untilt = { delay: stream.delay + stream.dur - 30, dur: 200 };
+  const ret = { delay: untilt.delay + 110, dur: 230 };
+  const settle = { delay: ret.delay + 200, dur: 110 };
+  return { lift, travel, tilt, stream, untilt, ret, settle, total: settle.delay + settle.dur };
+}
+
+export function pourDurationMs(count: number): number {
+  return pourTimeline(count).total;
+}
+
 function PourOverlay({
   pouring,
-  progress,
+  streamProgress,
   fromPos,
   toPos,
+  boardW,
   tubeWidth,
   tubeHeight,
   theme,
@@ -732,9 +749,10 @@ function PourOverlay({
   vessel,
 }: {
   pouring: PourAnimation;
-  progress: Animated.Value;
+  streamProgress: Animated.Value;
   fromPos: { x: number; y: number };
   toPos: { x: number; y: number };
+  boardW: number;
   tubeWidth: number;
   tubeHeight: number;
   theme: GameTheme;
@@ -743,77 +761,346 @@ function PourOverlay({
   renderStyle: 'liquid' | 'balls';
   vessel: VesselShape;
 }) {
-  const dir = toPos.x >= fromPos.x ? 1 : -1;
-  // Hover above the target mouth, offset back toward the source side.
-  const hoverX = toPos.x - dir * tubeWidth * 0.62;
-  const hoverY = toPos.y - tubeHeight * 0.66;
-  const spec = LIQUID_COLORS[pouring.color];
-  const streamTop = hoverY + tubeHeight * 0.52;
-  const streamBottom = toPos.y + 30;
-  const streamH = Math.max(10, streamBottom - streamTop);
-  const streamX = toPos.x + tubeWidth / 2 - 3;
+  const liftP = useRef(new Animated.Value(0)).current;
+  const travelP = useRef(new Animated.Value(0)).current;
+  const tiltP = useRef(new Animated.Value(0)).current;
+  const returnP = useRef(new Animated.Value(0)).current;
+  const settleP = useRef(new Animated.Value(0)).current;
 
-  const translateX = progress.interpolate({
-    inputRange: [0, 0.32, 0.78, 1],
-    outputRange: [fromPos.x, hoverX, hoverX, fromPos.x],
+  const tl = pourTimeline(pouring.count);
+
+  useEffect(() => {
+    [liftP, travelP, tiltP, returnP, settleP].forEach((v) => v.setValue(0));
+    streamProgress.setValue(0);
+    const track = (
+      value: Animated.Value,
+      delay: number,
+      dur: number,
+      toValue: number,
+      easing: (t: number) => number
+    ) =>
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.timing(value, { toValue, duration: dur, easing, useNativeDriver: true }),
+      ]);
+    const anim = Animated.parallel([
+      track(liftP, tl.lift.delay, tl.lift.dur, 1, Easing.out(Easing.cubic)),
+      track(travelP, tl.travel.delay, tl.travel.dur, 1, Easing.inOut(Easing.cubic)),
+      // Tilt up, hold through the stream, then untilt on the same value.
+      Animated.sequence([
+        Animated.delay(tl.tilt.delay),
+        Animated.timing(tiltP, {
+          toValue: 1,
+          duration: tl.tilt.dur,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.delay(Math.max(0, tl.untilt.delay - (tl.tilt.delay + tl.tilt.dur))),
+        Animated.timing(tiltP, {
+          toValue: 0,
+          duration: tl.untilt.dur,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+      // Stream progress drives drain + fill heights, so it cannot use
+      // the native driver.
+      Animated.sequence([
+        Animated.delay(tl.stream.delay),
+        Animated.timing(streamProgress, {
+          toValue: 1,
+          duration: tl.stream.dur,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: false,
+        }),
+      ]),
+      track(returnP, tl.ret.delay, tl.ret.dur, 1, Easing.inOut(Easing.cubic)),
+      track(settleP, tl.settle.delay, tl.settle.dur, 1, Easing.out(Easing.quad)),
+    ]);
+    anim.start();
+    return () => anim.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pouring.id]);
+
+  // ---- Mouth-pivot geometry -------------------------------------------------
+  // The clone wrapper is W x H; its mouth (lip centre) sits at local
+  // (W/2, MOUTH_OFFSET_Y), i.e. d px above the wrapper centre. RN rotates
+  // about the centre, so while tilting by theta we translate by
+  // (-dir*d*sin(theta), d*(cos(theta)-1)) — exactly cancelling the mouth's
+  // arc around the centre. The mouth therefore stays pinned at point P
+  // for the whole tilt, directly above the target mouth.
+  const W = tubeWidth;
+  const H = vesselWrapperHeight(tubeHeight, vessel);
+  const d = H / 2 - MOUTH_OFFSET_Y;
+  const fromCx = fromPos.x + W / 2;
+  const toCx = toPos.x + W / 2;
+  const dx = toCx - fromCx;
+  const dir = dx > 4 ? 1 : dx < -4 ? -1 : toCx < boardW / 2 ? 1 : -1;
+  const TILT_DEG = 102;
+  const tiltRad = (TILT_DEG * Math.PI) / 180;
+
+  const targetMouth = { x: toCx, y: toPos.y + MOUTH_OFFSET_Y };
+  // Keep the tilted bottle's base on screen. Near a board edge the clone
+  // scales down a little during travel and the mouth point shifts toward
+  // the pour direction (stream is drawn mouth->target, so it still lands
+  // dead centre); the stream gap grows with the shift so the stream
+  // never slants steeply.
+  const baseLen = tubeHeight + 17;
+  const extent = Math.sin(tiltRad) * baseLen;
+  const room =
+    dir > 0 ? targetMouth.x + 16 + 2 : boardW + 2 - (targetMouth.x - 16);
+  const pourScale = Math.max(0.78, Math.min(1, room / extent));
+  const baseX = targetMouth.x - dir * extent * pourScale;
+  let shift = 0;
+  if (baseX < -2) shift = Math.min(28, -2 - baseX);
+  if (baseX > boardW + 2) shift = -Math.min(28, baseX - (boardW + 2));
+  const P = {
+    x: targetMouth.x + shift,
+    y: targetMouth.y - (44 + Math.abs(shift) * 0.8),
+  };
+  const dEff = d * pourScale;
+
+  // Clone start pose exactly matches the selected bottle (lifted 14px).
+  const start = { x: fromPos.x, y: fromPos.y - 14 };
+  const liftDelta = { x: 0, y: -22 };
+  // Upright hover: mouth exactly at P (clone scaled about its centre,
+  // so centre sits dEff below P).
+  const hover = { x: P.x - W / 2, y: P.y + dEff - H / 2 };
+  const travelDelta = {
+    x: hover.x - (start.x + liftDelta.x),
+    y: hover.y - (start.y + liftDelta.y),
+  };
+  const home = { x: fromPos.x, y: fromPos.y };
+  const returnDelta = { x: home.x - hover.x, y: home.y - hover.y };
+  const travelDist = Math.hypot(travelDelta.x, travelDelta.y);
+  const bulge = Math.max(14, Math.min(40, travelDist * 0.14));
+  const returnBulge = Math.max(10, Math.min(30, Math.hypot(returnDelta.x, returnDelta.y) * 0.12));
+
+  const arcY = (p: Animated.Value, deltaY: number, arc: number) =>
+    p.interpolate({
+      inputRange: [0, 0.25, 0.5, 0.75, 1],
+      outputRange: [0, 1, 2, 3, 4].map((i) => {
+        const t = i / 4;
+        return deltaY * t - arc * 4 * t * (1 - t);
+      }),
+    });
+
+  // Tilt compensation sampled along the arc (mouth pinned at P).
+  const tiltSteps = Array.from({ length: 9 }, (_, i) => i / 8);
+  const tiltCompX = tiltP.interpolate({
+    inputRange: tiltSteps,
+    outputRange: tiltSteps.map((t) => -dir * dEff * Math.sin(tiltRad * t)),
   });
-  const translateY = progress.interpolate({
-    inputRange: [0, 0.32, 0.78, 1],
-    outputRange: [fromPos.y - 14, hoverY, hoverY, fromPos.y],
+  const tiltCompY = tiltP.interpolate({
+    inputRange: tiltSteps,
+    outputRange: tiltSteps.map((t) => dEff * (Math.cos(tiltRad * t) - 1)),
   });
-  const rotate = progress.interpolate({
-    inputRange: [0, 0.32, 0.45, 0.72, 0.88, 1],
-    outputRange: ['0deg', `${dir * 38}deg`, `${dir * 108}deg`, `${dir * 108}deg`, `${dir * 20}deg`, '0deg'],
+
+  const translateX = Animated.add(
+    start.x,
+    Animated.add(
+      travelP.interpolate({ inputRange: [0, 1], outputRange: [0, travelDelta.x] }),
+      Animated.add(
+        tiltCompX,
+        returnP.interpolate({ inputRange: [0, 1], outputRange: [0, returnDelta.x] })
+      )
+    )
+  );
+  const translateY = Animated.add(
+    start.y,
+    Animated.add(
+      liftP.interpolate({ inputRange: [0, 1], outputRange: [0, liftDelta.y] }),
+      Animated.add(
+        arcY(travelP, travelDelta.y, bulge),
+        Animated.add(tiltCompY, arcY(returnP, returnDelta.y, returnBulge))
+      )
+    )
+  );
+  const settleY = settleP.interpolate({
+    inputRange: [0, 0.45, 1],
+    outputRange: [0, 3, 0],
   });
-  const streamOpacity = progress.interpolate({
-    inputRange: [0, 0.42, 0.5, 0.72, 0.8, 1],
-    outputRange: [0, 0, 1, 1, 0, 0],
+  const rotate = tiltP.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', `${dir * TILT_DEG}deg`],
   });
+  const scale = Animated.multiply(
+    Animated.multiply(
+      liftP.interpolate({ inputRange: [0, 1], outputRange: [1.025, 1] }),
+      Animated.multiply(
+        travelP.interpolate({ inputRange: [0, 1], outputRange: [1, pourScale] }),
+        returnP.interpolate({
+          inputRange: [0, 1],
+          outputRange: [1, 1 / pourScale],
+        })
+      )
+    ),
+    settleP.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.985, 1] })
+  );
+
+  // ---- Stream geometry: exact mouth lip -> exact target mouth centre ----
+  const spec = LIQUID_COLORS[pouring.color];
+  const sdx = targetMouth.x - P.x;
+  const sdy = targetMouth.y - P.y;
+  const streamLen = Math.hypot(sdx, sdy);
+  const streamAngle = (Math.atan2(sdy, sdx) * 180) / Math.PI;
+  const streamMid = { x: (P.x + targetMouth.x) / 2, y: (P.y + targetMouth.y) / 2 };
+  const streamOpacity = streamProgress.interpolate({
+    inputRange: [0, 0.07, 0.86, 1],
+    outputRange: [0, 1, 1, 0],
+  });
+  const streamThick = streamProgress.interpolate({
+    inputRange: [0, 0.1, 0.78, 1],
+    outputRange: [0.25, 1, 1, 0.3],
+  });
+  const streamWobble = streamProgress.interpolate({
+    inputRange: [0, 0.2, 0.4, 0.6, 0.8, 1],
+    outputRange: [0, 1.2, -1.2, 1, -0.6, 0],
+  });
+  const splashScale = streamProgress.interpolate({
+    inputRange: [0, 0.12, 0.5, 0.9, 1],
+    outputRange: [0.4, 1.15, 0.95, 1.1, 0.5],
+  });
+
+  const ballSize = Math.min(20, W * 0.36);
 
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {/* Liquid stream / falling balls from tilted mouth to target */}
-      {renderStyle === 'liquid' ? (
-        <Animated.View
-          style={{
-            position: 'absolute',
-            left: streamX,
-            top: streamTop,
-            width: 6,
-            height: streamH,
-            borderRadius: 3,
-            backgroundColor: spec.main,
-            opacity: streamOpacity,
-            shadowColor: spec.main,
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: 0.7,
-            shadowRadius: 5,
-          }}
-        />
-      ) : (
-        [0, 1, 2].map((i) => (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 30 }]}>
+      {/* Liquid stream from tilted mouth lip into target mouth */}
+      {renderStyle === 'liquid' && (
+        <>
           <Animated.View
-            key={i}
             style={{
               position: 'absolute',
-              left: streamX - 4,
-              top: streamTop + (streamH / 3) * i,
-              width: 13,
-              height: 13,
-              borderRadius: 7,
-              backgroundColor: spec.main,
+              left: streamMid.x - streamLen / 2,
+              top: streamMid.y - 3.5,
+              width: streamLen,
+              height: 7,
+              borderRadius: 4,
               opacity: streamOpacity,
+              transform: [
+                { translateY: streamWobble },
+                { rotate: `${streamAngle}deg` },
+                { scaleY: streamThick },
+              ],
+              shadowColor: spec.main,
+              shadowOffset: { width: 0, height: 0 },
+              shadowOpacity: 0.65,
+              shadowRadius: 5,
+            }}
+          >
+            <LinearGradient
+              colors={[spec.top, spec.main, spec.bottom]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={{ flex: 1, borderRadius: 4 }}
+            />
+          </Animated.View>
+          {/* Bright core of the stream */}
+          <Animated.View
+            style={{
+              position: 'absolute',
+              left: streamMid.x - streamLen / 2,
+              top: streamMid.y - 1.25,
+              width: streamLen,
+              height: 2.5,
+              borderRadius: 2,
+              backgroundColor: 'rgba(255,255,255,0.55)',
+              opacity: streamOpacity,
+              transform: [
+                { translateY: streamWobble },
+                { rotate: `${streamAngle}deg` },
+                { scaleY: streamThick },
+              ],
             }}
           />
-        ))
+          {/* Splash where the stream lands */}
+          <Animated.View
+            style={{
+              position: 'absolute',
+              left: targetMouth.x - 13,
+              top: targetMouth.y - 4,
+              width: 26,
+              height: 9,
+              borderRadius: 99,
+              backgroundColor: spec.main,
+              opacity: streamOpacity,
+              transform: [{ scaleX: splashScale }],
+            }}
+          />
+        </>
       )}
+
+      {/* Falling balls along the same mouth -> target path */}
+      {renderStyle === 'balls' &&
+        Array.from({ length: pouring.count }, (_, i) => {
+          const n = pouring.count;
+          const s = (i / n) * 0.72;
+          const e = s + 0.28;
+          const mid = (s + e) / 2;
+          return (
+            <Animated.View
+              key={i}
+              style={{
+                position: 'absolute',
+                left: -ballSize / 2,
+                top: -ballSize / 2,
+                width: ballSize,
+                height: ballSize,
+                borderRadius: 99,
+                opacity: streamProgress.interpolate({
+                  inputRange: [0, s, s + 0.03, e - 0.03, e, 1].filter(
+                    (v, j, a) => j === 0 || v > a[j - 1]
+                  ),
+                  outputRange: [0, 0, 1, 1, 0, 0].slice(
+                    0,
+                    [0, s, s + 0.03, e - 0.03, e, 1].filter(
+                      (v, j, a) => j === 0 || v > a[j - 1]
+                    ).length
+                  ),
+                  extrapolate: 'clamp',
+                }),
+                transform: [
+                  {
+                    translateX: streamProgress.interpolate({
+                      inputRange: [s, e],
+                      outputRange: [P.x, targetMouth.x],
+                      extrapolate: 'clamp',
+                    }),
+                  },
+                  {
+                    translateY: streamProgress.interpolate({
+                      inputRange: [s, mid, e],
+                      outputRange: [P.y, P.y + sdy * 0.32, targetMouth.y],
+                      extrapolate: 'clamp',
+                    }),
+                  },
+                ],
+              }}
+            >
+              <LinearGradient
+                colors={[spec.top, spec.main, spec.bottom]}
+                start={{ x: 0.2, y: 0 }}
+                end={{ x: 0.85, y: 1 }}
+                style={{ flex: 1, borderRadius: 99 }}
+              />
+            </Animated.View>
+          );
+        })}
+
+      {/* The pouring bottle clone */}
       <Animated.View
         style={{
           position: 'absolute',
           left: 0,
           top: 0,
           zIndex: 20,
-          transform: [{ translateX }, { translateY }, { rotate }],
+          transform: [
+            { translateX },
+            { translateY: Animated.add(translateY, settleY) },
+            { rotate },
+            { scale },
+          ],
         }}
       >
         <GlassTube
@@ -821,7 +1108,10 @@ function PourOverlay({
           width={tubeWidth}
           height={tubeHeight}
           theme={theme}
-          isSelected
+          isSelected={false}
+          highlight
+          staticPose
+          drain={{ count: pouring.count, progress: streamProgress }}
           colorblindMode={colorblindMode}
           hiddenMode={hiddenMode}
           renderStyle={renderStyle}
