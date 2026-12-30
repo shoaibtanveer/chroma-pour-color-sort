@@ -229,16 +229,21 @@ test('vine bottle is a full mixed tube and unlockable before it is touched', () 
   }
 });
 
-test('big endgame boards scale to 12 colours / 13-14 tubes and stay valid', () => {
+test('big endgame boards scale up and stay valid (softened late-game ramp)', () => {
   const lvl56 = generateLevel(56);
   assert.equal(lvl56.colorCount, 12);
   assert.equal(lvl56.tubes.length, 13);
   const lvl60relax = generateLevel(61, 'relax');
-  assert.equal(lvl60relax.colorCount, 12);
-  assert.equal(lvl60relax.tubes.length, 14);
+  assert.equal(lvl60relax.colorCount, 11);
+  assert.equal(lvl60relax.tubes.length, 13);
   const lvl45 = generateLevel(45);
-  assert.equal(lvl45.colorCount, 11);
-  assert.equal(lvl45.tubes.length, 12);
+  assert.equal(lvl45.colorCount, 10);
+  assert.equal(lvl45.tubes.length, 11);
+  // Level 35 (Hard + Hidden) softened: 9 base + 1 tier = 10 colours.
+  const lvl35 = generateLevel(35);
+  assert.equal(lvl35.tier, 'hard');
+  assert.equal(lvl35.colorCount, 10);
+  assert.equal(lvl35.emptyTubes, 2);
   for (const config of [lvl56, lvl60relax, lvl45]) {
     assert.equal(isSolved(config.tubes), false);
     const counts = new Map<string, number>();

@@ -63,18 +63,22 @@ function getLevelParams(level: number): {
   if (level <= 28) {
     return { colorCount: 9, emptyTubes: 1, scrambleSteps: 92, difficulty: 'expert' };
   }
+  // Late-game softened 2026-12-30 (user: Level 35 a bit too hard):
+  // colour ramp plateaus one step lower and scramble eases, so Hard at
+  // level 35 is 10 colours (was 11) while Super Hard still peaks higher.
   if (level <= 40) {
-    return { colorCount: 10, emptyTubes: 1, scrambleSteps: 110, difficulty: 'expert' };
+    return { colorCount: 9, emptyTubes: 1, scrambleSteps: 80, difficulty: 'expert' };
   }
   if (level <= 55) {
-    // Bigger boards: 11 colours = 12 tubes in three rows.
-    return { colorCount: 11, emptyTubes: 1, scrambleSteps: 128, difficulty: 'expert' };
+    // Bigger boards: 10 colours = 11 tubes in three rows.
+    return { colorCount: 10, emptyTubes: 1, scrambleSteps: 110, difficulty: 'expert' };
   }
-  // Endgame boards: 12 colours = 13 tubes (14 in Relax with 2 spares).
+  // Endgame boards: 11 colours = 12 tubes (13 in Relax with 2 spares);
+  // Hard/Super Hard/Challenge bonuses can still reach the 12-colour cap.
   return {
-    colorCount: 12,
+    colorCount: 11,
     emptyTubes: 1,
-    scrambleSteps: 145 + Math.min(35, level - 55),
+    scrambleSteps: 125 + Math.min(30, level - 55),
     difficulty: 'expert',
   };
 }
@@ -311,15 +315,21 @@ export function generateLevel(
   const base = getLevelParams(safeLevel);
   const tier: DifficultyTier = applyTier ? getDifficultyTier(safeLevel) : 'normal';
   const tierColors = tier === 'super-hard' ? 2 : tier === 'hard' ? 1 : 0;
-  const tierScramble = tier === 'super-hard' ? 1.5 : tier === 'hard' ? 1.25 : 1;
+  const tierScramble = tier === 'super-hard' ? 1.35 : tier === 'hard' ? 1.15 : 1;
   // Game modes: Challenge adds a colour and removes the spare tube;
   // Relax keeps two empty tubes at every level for a calm game.
   const colorCount = Math.min(
     12,
     base.colorCount + tierColors + (mode === 'challenge' ? 1 : 0)
   );
+  // Hard levels from 29+ get a second spare tube (Super Hard keeps 1),
+  // so the Hard+Hidden combination at e.g. level 35 stays fair.
   const emptyTubes =
-    mode === 'relax' ? 2 : tier !== 'normal' || mode === 'challenge' ? 1 : base.emptyTubes;
+    mode === 'relax' || (tier === 'hard' && safeLevel >= 29 && mode !== 'challenge')
+      ? 2
+      : tier !== 'normal' || mode === 'challenge'
+        ? 1
+        : base.emptyTubes;
   const scrambleSteps = Math.round(
     base.scrambleSteps *
       tierScramble *
@@ -333,7 +343,7 @@ export function generateLevel(
   // collapse in a handful of pours are rejected, so levels stay challenging
   // even though every board is guaranteed solvable by construction.
   const special = getSpecialKind(safeLevel);
-  const targetSolutionLength = Math.round(colorCount * 2.4);
+  const targetSolutionLength = Math.round(colorCount * 2.2);
   // Cap solver effort on the biggest boards so generation stays snappy;
   // boards are solvable by construction regardless of solver success.
   const maxAttempts = colorCount >= 11 ? 14 : 40;
@@ -372,12 +382,22 @@ export function generateLevel(
       candidateVine = idx;
     }
 
-    if (solutionLength > bestSolutionLength || tubes.length === 0) {
+    // Late game (level 29+): pick the board CLOSEST to the target length
+    // instead of the hardest found, so mid/late levels stay fair.
+    const lateGame = safeLevel >= 29;
+    const better = lateGame
+      ? Math.abs(solutionLength - targetSolutionLength) <
+        Math.abs(bestSolutionLength - targetSolutionLength)
+      : solutionLength > bestSolutionLength;
+    if (better || tubes.length === 0) {
       bestSolutionLength = solutionLength;
       tubes = candidate;
       vineTubeIndex = candidateVine;
     }
-    if (bestSolutionLength >= targetSolutionLength) {
+    if (!lateGame && bestSolutionLength >= targetSolutionLength) {
+      break;
+    }
+    if (lateGame && bestSolutionLength === targetSolutionLength) {
       break;
     }
   }
