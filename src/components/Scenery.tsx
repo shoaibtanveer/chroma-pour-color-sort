@@ -52,7 +52,7 @@ export function Scenery({ theme }: { theme: GameTheme }) {
       <View
         style={[
           styles.orbGlow,
-          { backgroundColor: theme.accentGlow, opacity: theme.isDark ? 0.5 : 0.35 },
+          { backgroundColor: theme.accentGlow, opacity: theme.isDark ? 0.32 : 0.22 },
         ]}
       />
       <View
@@ -60,7 +60,7 @@ export function Scenery({ theme }: { theme: GameTheme }) {
           styles.orb,
           {
             backgroundColor: theme.isDark ? '#F4EFE0' : '#FFD98A',
-            opacity: theme.isDark ? 0.92 : 0.95,
+            opacity: theme.isDark ? 0.75 : 0.8,
           },
         ]}
       />
@@ -132,6 +132,7 @@ export function Scenery({ theme }: { theme: GameTheme }) {
 
 const styles = StyleSheet.create({
   root: {
+    zIndex: 0,
     position: 'absolute',
     top: 0,
     left: 0,
@@ -139,30 +140,31 @@ const styles = StyleSheet.create({
     bottom: 0,
     overflow: 'hidden',
   },
+  // Moon sits low on the left, well clear of the top HUD (coins/star bar).
   orbGlow: {
     position: 'absolute',
-    top: 18,
-    right: 22,
-    width: 92,
-    height: 92,
-    borderRadius: 46,
+    top: 118,
+    left: 2,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
   },
   orb: {
     position: 'absolute',
-    top: 42,
-    right: 46,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    top: 134,
+    left: 18,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
   },
   orbShadow: {
     position: 'absolute',
-    top: 36,
-    right: 34,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    opacity: 0.85,
+    top: 130,
+    left: 27,
+    width: 27,
+    height: 27,
+    borderRadius: 14,
+    opacity: 0.8,
   },
   star: { position: 'absolute' },
   sparkleWrap: { position: 'absolute' },
