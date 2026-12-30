@@ -35,32 +35,37 @@ function getLevelParams(level: number): {
   scrambleSteps: number;
   difficulty: LevelConfig['difficulty'];
 } {
-  if (level <= 2) {
+  // Difficulty ramps fast: only level 1 is a gentle tutorial. From level 3
+  // there is a single empty tube, so every pour has to be planned, and the
+  // colour count climbs quickly (5 colours by level 5, 8 by level 13).
+  if (level <= 1) {
     return { colorCount: 2, emptyTubes: 1, scrambleSteps: 6, difficulty: 'easy' };
   }
+  if (level <= 2) {
+    return { colorCount: 3, emptyTubes: 1, scrambleSteps: 18, difficulty: 'easy' };
+  }
   if (level <= 4) {
-    return { colorCount: 3, emptyTubes: 2, scrambleSteps: 14, difficulty: 'easy' };
+    return { colorCount: 4, emptyTubes: 1, scrambleSteps: 30, difficulty: 'medium' };
   }
-  if (level <= 7) {
-    return { colorCount: 4, emptyTubes: 2, scrambleSteps: 22, difficulty: 'easy' };
+  if (level <= 6) {
+    return { colorCount: 5, emptyTubes: 1, scrambleSteps: 42, difficulty: 'medium' };
   }
-  if (level <= 11) {
-    return { colorCount: 5, emptyTubes: 2, scrambleSteps: 30, difficulty: 'medium' };
+  if (level <= 9) {
+    return { colorCount: 6, emptyTubes: 1, scrambleSteps: 54, difficulty: 'hard' };
   }
-  if (level <= 16) {
-    return { colorCount: 6, emptyTubes: 2, scrambleSteps: 38, difficulty: 'medium' };
+  if (level <= 12) {
+    return { colorCount: 7, emptyTubes: 1, scrambleSteps: 66, difficulty: 'hard' };
   }
-  if (level <= 24) {
-    return { colorCount: 7, emptyTubes: 2, scrambleSteps: 46, difficulty: 'hard' };
+  if (level <= 18) {
+    return { colorCount: 8, emptyTubes: 1, scrambleSteps: 78, difficulty: 'hard' };
   }
-  if (level <= 35) {
-    return { colorCount: 8, emptyTubes: 2, scrambleSteps: 54, difficulty: 'hard' };
+  if (level <= 28) {
+    return { colorCount: 9, emptyTubes: 1, scrambleSteps: 92, difficulty: 'expert' };
   }
-  const colorCount = Math.min(10, 8 + Math.floor((level - 36) / 15));
   return {
-    colorCount,
-    emptyTubes: 2,
-    scrambleSteps: 60 + Math.min(30, level - 35),
+    colorCount: 10,
+    emptyTubes: 1,
+    scrambleSteps: 105 + Math.min(40, level - 28),
     difficulty: 'expert',
   };
 }
@@ -190,10 +195,9 @@ function getHandcraftedLevel(level: number): LevelConfig | null {
         ['sky', 'emerald', 'amber', 'sky'],
         ['amber', 'sky', 'emerald', 'amber'],
         [],
-        [],
       ],
       colorCount: 3,
-      emptyTubes: 2,
+      emptyTubes: 1,
       parMoves: 10,
       difficulty: 'easy',
     };
@@ -213,26 +217,43 @@ export function generateLevel(level: number): LevelConfig {
 
   const { colorCount, emptyTubes, scrambleSteps, difficulty } = getLevelParams(safeLevel);
 
+  // Generate several candidate boards and keep the hardest one: the board
+  // whose shortest solution (from the hint solver) is longest. Boards that
+  // collapse in a handful of pours are rejected, so levels stay challenging
+  // even though every board is guaranteed solvable by construction.
+  const targetSolutionLength = Math.round(colorCount * 2.4);
   let tubes: Tube[] = [];
-  for (let attempt = 0; attempt < 8; attempt++) {
+  let bestSolutionLength = -1;
+  for (let attempt = 0; attempt < 40; attempt++) {
     const rng = createSeededRng(safeLevel * 7919 + attempt * 104729 + 1337);
     const chosenColors = shuffleArray(COLOR_ORDER, rng).slice(0, colorCount);
-    tubes = scrambleByReversePours(chosenColors, emptyTubes, scrambleSteps, rng);
+    const candidate = scrambleByReversePours(
+      chosenColors,
+      emptyTubes,
+      scrambleSteps,
+      rng
+    );
 
-    const hasPreSolved = tubes.some(isTubeComplete);
-    if (!isSolved(tubes) && !hasPreSolved) {
+    if (isSolved(candidate) || candidate.some(isTubeComplete)) {
+      continue;
+    }
+
+    const solution = findSolutionPath(candidate, 20000);
+    const solutionLength = solution ? solution.length : 0;
+    if (solutionLength > bestSolutionLength) {
+      bestSolutionLength = solutionLength;
+      tubes = candidate;
+    }
+    if (bestSolutionLength >= targetSolutionLength) {
       break;
     }
   }
 
-  // Verify difficulty and set a fair par move count
-  let parMoves = Math.round(colorCount * 3.4);
-  if (colorCount <= 6) {
-    const solution = findSolutionPath(tubes, 12000);
-    if (solution && solution.length > 0) {
-      parMoves = Math.max(solution.length, colorCount * 2);
-    }
-  }
+  // Par is based on the real shortest solution of the chosen board.
+  const parMoves =
+    bestSolutionLength > 0
+      ? Math.max(bestSolutionLength, colorCount * 2)
+      : Math.round(colorCount * 3.4);
 
   return {
     level: safeLevel,
